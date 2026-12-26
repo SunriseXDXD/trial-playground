@@ -16,6 +16,7 @@
 
 ## 常用命令
 
+- `npm start`：生成页面并在本机启动，加 `-- --no-open` 不自动打开浏览器
 - `npm test`：全部自动测试，不联网
 - `npm run typecheck`：类型检查
 - `npm run probe -- fixtures/潮汐钟.txt --mock`：看一次演示，不联网
