@@ -1,0 +1,730 @@
+/*
+ * 颜色取自一块厚玻璃：平放时透明，断面是绿的。底色就是断面的绿。
+ * 三种弹珠的颜色只用来对应问题和它在稿子里的出处，不作装饰。
+ * 宋体是作者写的，楷体是工具说的。
+ */
+:root {
+  color-scheme: dark;
+  --edge: #0b2f29; /* 玻璃断面 */
+  --edge-lit: #15574b; /* 透光的断面 */
+  --edge-bright: #2b8a76;
+  --ink: #edf6f1;
+  --ink-soft: #a9cabf;
+  --rim: 255 255 255;
+  --pane: rgb(190 240 225 / 0.07);
+  --pane-solid: #14423a;
+  --press: rgb(255 255 255 / 0.11);
+  --shade: rgb(0 22 18 / 0.45);
+  --marble-0: #ff9f55;
+  --marble-1: #74bdff;
+  --marble-2: #ff86aa;
+  --action: #edf6f1;
+  --on-action: #0b2f29;
+
+  --author: "Noto Serif SC Variable", "Songti SC", SimSun, serif;
+  --tool: "LXGW WenKai", "Kaiti SC", KaiTi, serif;
+  --gap: 16px;
+}
+
+:root[data-theme="day"] {
+  color-scheme: light;
+  --edge: #c3ded4;
+  --edge-lit: #e6f3ed;
+  --edge-bright: #a2cbbd;
+  --ink: #0c2f28;
+  --ink-soft: #3c6156;
+  --pane: rgb(255 255 255 / 0.34);
+  --pane-solid: #e3f0ea;
+  --press: rgb(9 64 53 / 0.1);
+  --shade: rgb(14 70 58 / 0.2);
+  --marble-0: #c65a0c;
+  --marble-1: #1c6bc0;
+  --marble-2: #c12f60;
+  --action: #0c2f28;
+  --on-action: #edf6f1;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html {
+  background: var(--edge);
+}
+
+body {
+  min-height: 100vh;
+  color: var(--ink);
+  background:
+    radial-gradient(90vw 80vh at 12% -10%, var(--edge-lit), transparent 70%),
+    radial-gradient(70vw 60vh at 100% 110%, var(--edge-lit), transparent 70%) var(--edge);
+  background-attachment: fixed;
+  font: 16px/1.6 var(--tool);
+  text-autospace: normal; /* 中文和英文之间自动留空 */
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-weight: 400;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+[data-marble="0"] {
+  --marble: var(--marble-0);
+}
+[data-marble="1"] {
+  --marble: var(--marble-1);
+}
+[data-marble="2"] {
+  --marble: var(--marble-2);
+}
+
+/* 玻璃 */
+
+.glass {
+  position: relative;
+  border-radius: 28px;
+  background: var(--pane);
+  backdrop-filter: blur(14px) saturate(1.35);
+  box-shadow:
+    0 24px 60px -24px var(--shade),
+    inset 0 0 22px rgb(var(--rim) / 0.05);
+}
+
+/* 斜边上的一圈光：左上最亮，右下次之 */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: inherit;
+  background: linear-gradient(
+    140deg,
+    rgb(var(--rim) / 0.75),
+    rgb(var(--rim) / 0.12) 32%,
+    rgb(var(--rim) / 0.06) 62%,
+    rgb(var(--rim) / 0.5)
+  );
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+
+.bend {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.marble {
+  --marble-body: var(--marble, var(--ink-soft));
+  display: inline-block;
+  flex: none;
+  width: 22px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 34% 22% at 34% 24%, #fff, transparent),
+    radial-gradient(circle at 68% 78%, rgb(255 255 255 / 0.55), transparent 32%),
+    conic-gradient(from 210deg at 46% 52%, transparent 20%, rgb(255 255 255 / 0.5) 28%, transparent 40% 68%, rgb(0 0 0 / 0.22) 78%, transparent),
+    radial-gradient(circle at 38% 32%, color-mix(in oklab, var(--marble-body), #fff 35%), var(--marble-body) 52%, color-mix(in oklab, var(--marble-body), #000 48%));
+  box-shadow: 0 5px 10px -3px color-mix(in oklab, var(--marble-body), transparent 45%);
+}
+.marble[data-marble] {
+  --marble-body: var(--marble);
+}
+
+/* 按钮和输入 */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  padding: 0 22px;
+  border: 1px solid rgb(var(--rim) / 0.28);
+  border-radius: 23px;
+  background: var(--press);
+  font-size: 17px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--press), var(--ink) 12%);
+}
+.button.primary {
+  border-color: transparent;
+  background: var(--action);
+  color: var(--on-action);
+}
+.button.primary:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--action), var(--edge-bright) 25%);
+}
+.button:active:not(:disabled) {
+  scale: 0.98;
+}
+.button:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.button input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.button:disabled,
+.button.primary:disabled {
+  background: var(--press);
+  color: var(--ink-soft);
+  cursor: default;
+}
+.quiet:disabled {
+  color: color-mix(in oklab, var(--ink-soft), transparent 45%);
+  cursor: default;
+}
+
+.quiet {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.quiet:hover:enabled {
+  background: var(--press);
+  color: var(--ink);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field > span,
+.hint {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+.field input,
+.field select {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid rgb(var(--rim) / 0.22);
+  border-radius: 12px;
+  background: var(--press);
+}
+.field option {
+  background: var(--pane-solid);
+}
+
+/* 还没打开稿子 */
+
+.welcome {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: clamp(24px, 5vh, 56px);
+  max-width: 1240px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: clamp(24px, 5vh, 52px) clamp(20px, 5vw, 72px);
+}
+.welcome > :not(.backdrop) {
+  position: relative;
+}
+.welcome .backdrop {
+  position: fixed;
+  right: 2vw;
+}
+.welcome > header {
+  display: grid;
+  gap: 6px;
+}
+.welcome h1 {
+  font-size: 26px;
+}
+.welcome > header p {
+  max-width: 36em;
+  font-size: 18px;
+  color: var(--ink-soft);
+}
+.example {
+  --size: clamp(34px, 7.1vw, 92px);
+  position: relative;
+  align-self: center;
+}
+.sentence {
+  max-width: 12.4em; /* 正好在“信”后面换行 */
+  font: 600 var(--size) / 1.42 var(--author);
+}
+.loupe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 208px;
+  height: 208px;
+  translate: calc(11.5 * var(--size) - 104px) calc(0.71 * var(--size) - 104px); /* 压在第一行最后的“信”字上 */
+  transition: translate 0.18s ease-out;
+  pointer-events: none;
+}
+.loupe .glass {
+  height: 100%;
+  border-radius: 104px; /* 折射按像素计算，不能写百分比 */
+  background: color-mix(in oklab, var(--marble-0), transparent 90%);
+}
+.slab {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: fit-content;
+  max-width: min(100%, 600px);
+  margin: 0.8em 0 0 auto;
+  padding: 24px 30px;
+  font-size: clamp(19px, 1.9vw, 24px);
+}
+.slab .marble {
+  width: 34px;
+}
+.welcome > footer {
+  display: grid;
+  gap: 14px;
+}
+.welcome > footer p {
+  color: var(--ink-soft);
+}
+.welcome > footer [role="alert"] {
+  color: var(--ink);
+}
+
+/* 看稿子 */
+
+.desk {
+  --shelf: clamp(196px, 17vw, 240px);
+  --guide: clamp(336px, 28vw, 400px);
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+.desk[data-guide="false"] {
+  --guide: 0px;
+}
+
+/* 当前章名的大字，衬在玻璃后面 */
+.backdrop {
+  position: absolute;
+  top: 50%;
+  right: 2vw;
+  translate: 0 -50%;
+  color: var(--edge-lit);
+  font: 900 min(74vh, 46vw, calc(104vh / var(--count, 1))) / 1 var(--author);
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.panel {
+  position: absolute;
+  top: var(--gap);
+  bottom: var(--gap);
+  display: flex;
+  flex-direction: column;
+}
+.panel h2 {
+  font-size: 19px;
+}
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-soft), transparent 45%) transparent;
+}
+
+.shelf {
+  left: var(--gap);
+  width: var(--shelf);
+}
+.shelf .scroll {
+  padding: 20px 12px 12px;
+}
+.shelf header {
+  padding: 0 10px 14px;
+}
+.shelf h2 {
+  font-family: var(--author);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.shelf li button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font-family: var(--author);
+  text-align: left;
+  cursor: pointer;
+}
+.shelf li button:hover {
+  background: var(--press);
+}
+.shelf li button[aria-current] {
+  background: var(--press);
+  box-shadow: inset 0 0 0 1px rgb(var(--rim) / 0.25);
+}
+.spots {
+  display: flex;
+}
+.spots .marble {
+  width: 13px;
+  box-shadow: none;
+}
+.shelf footer {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 12px 12px;
+}
+
+.manuscript {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding: 0 calc(var(--guide) + var(--gap) * 3) 0 calc(var(--shelf) + var(--gap) * 3);
+  scrollbar-width: none;
+  outline: none;
+}
+.manuscript article {
+  position: relative;
+  text-autospace: no-autospace; /* 稿子照原样显示 */
+  max-width: 35em;
+  margin: 0 auto;
+  padding: 12vh 0 40vh;
+  font: 400 19px/2 var(--author);
+}
+.manuscript h1 {
+  margin-bottom: 1em;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.manuscript p {
+  margin-bottom: 0.5em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.manuscript mark {
+  color: inherit;
+  background: color-mix(in oklab, var(--marble, var(--ink-soft)), transparent 82%);
+  box-shadow: inset 0 -2px var(--marble, var(--ink-soft));
+}
+.manuscript mark[data-focus] {
+  background: none;
+}
+.lens {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 24px;
+  background: color-mix(in oklab, var(--marble, var(--ink-soft)), transparent 84%);
+  pointer-events: none;
+}
+
+.guide {
+  right: var(--gap);
+  width: var(--guide);
+}
+.guide .scroll {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  margin: 18px 5px 18px 0;
+  padding: 0 12px 6px 22px;
+  scrollbar-gutter: stable;
+}
+.guide header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -10px;
+}
+.find {
+  width: 100%;
+}
+.reopen {
+  position: absolute;
+  top: var(--gap);
+  right: var(--gap);
+  min-height: 46px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 23px;
+  font-size: 17px;
+  cursor: pointer;
+}
+
+.status:empty {
+  display: none;
+}
+.status {
+  display: grid;
+  gap: 12px;
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+.status[data-kind="problem"] {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--press);
+  color: var(--ink);
+}
+
+.questions {
+  display: grid;
+  gap: 26px;
+  padding-top: 10px;
+}
+.question {
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 8px 12px;
+}
+.question > .marble {
+  margin-top: 4px;
+}
+.question > p {
+  font-size: 20px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.question > ul,
+.question > .quiet {
+  grid-column: 2;
+}
+.question > .quiet {
+  justify-self: start;
+  margin-left: -10px;
+}
+.quote {
+  display: grid;
+  width: calc(100% + 12px);
+  margin-left: -12px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.quote:hover {
+  background: var(--press);
+}
+.quote[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--marble, var(--ink-soft)), transparent 80%);
+}
+.quote span {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+.quote q {
+  font-family: var(--author);
+  font-size: 15px;
+  quotes: "「" "」";
+  overflow-wrap: anywhere;
+}
+summary {
+  padding: 8px 0;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.tally {
+  position: absolute;
+  bottom: var(--gap);
+  left: calc((100vw + var(--shelf) - var(--guide)) / 2);
+  translate: -50% 0;
+  display: flex;
+  gap: 20px;
+  padding: 9px 22px;
+  border-radius: 22px;
+  background: color-mix(in oklab, var(--pane-solid), transparent 25%); /* 正文会从下面经过，要压得住 */
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.consent {
+  position: fixed;
+  max-width: min(480px, calc(100vw - 40px));
+  margin: auto;
+  padding: 28px 30px;
+  border: 0;
+  color: var(--ink);
+  background: color-mix(in oklab, var(--pane-solid), transparent 22%);
+}
+.consent[open] {
+  display: grid;
+  gap: 14px;
+}
+.consent h2 {
+  font-size: 23px;
+}
+.consent p {
+  overflow-wrap: anywhere;
+}
+.consent p + p {
+  color: var(--ink-soft);
+}
+.consent .actions {
+  margin-top: 8px;
+}
+.consent::backdrop {
+  background: color-mix(in oklab, var(--edge), transparent 45%);
+}
+
+/* 动作：弹珠滚动表示正在读，落下表示问题到了，透镜滑动表示换了一处出处 */
+@media (prefers-reduced-motion: no-preference) {
+  .manuscript {
+    scroll-behavior: smooth;
+  }
+  .lens {
+    transition: translate 0.55s cubic-bezier(0.3, 1.25, 0.5, 1);
+  }
+  .rolling {
+    display: flex;
+    gap: 2px;
+    animation: roll 1.6s ease-in-out infinite alternate;
+  }
+  .rolling .marble {
+    animation: spin 1.6s ease-in-out infinite alternate;
+  }
+  .question[data-marble] > .marble {
+    animation: drop 0.7s cubic-bezier(0.5, 0, 0.75, 0) backwards;
+  }
+  .question[data-marble="1"] > .marble {
+    animation-delay: 0.12s;
+  }
+  .question[data-marble="2"] > .marble {
+    animation-delay: 0.24s;
+  }
+}
+@keyframes roll {
+  to {
+    translate: 240px 0;
+  }
+}
+@keyframes spin {
+  to {
+    rotate: 1080deg;
+  }
+}
+@keyframes drop {
+  0% {
+    translate: 0 -160px;
+    opacity: 0;
+  }
+  55% {
+    translate: 0 0;
+    opacity: 1;
+    animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1);
+  }
+  75% {
+    translate: 0 -18px;
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+
+/* 窗口窄时，三块依次往下排 */
+@media (max-width: 960px) {
+  .desk {
+    position: relative;
+    inset: auto;
+    display: grid;
+    gap: var(--gap);
+    min-height: 100vh;
+    padding: var(--gap);
+    overflow: visible;
+  }
+  .backdrop {
+    position: fixed;
+  }
+  .panel,
+  .manuscript {
+    position: relative;
+    inset: auto;
+    width: auto;
+  }
+  .panel .scroll {
+    overflow: visible;
+  }
+  .shelf {
+    order: -1;
+  }
+  .manuscript {
+    padding: 0 8px;
+    overflow: visible;
+  }
+  .manuscript article {
+    padding: 16px 0;
+  }
+  .reopen {
+    position: sticky;
+    bottom: var(--gap);
+    justify-self: end;
+  }
+  .tally {
+    position: relative;
+    inset: auto;
+    translate: none;
+    justify-self: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    white-space: normal;
+  }
+}
+
+/* 系统设置里要求减少透明效果，或浏览器不支持毛玻璃时，用不透明的面板 */
+@media (prefers-reduced-transparency: reduce) {
+  .glass:not(.lens) {
+    background: var(--pane-solid);
+    backdrop-filter: none;
+  }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .glass:not(.lens) {
+    background: var(--pane-solid);
+  }
+}
