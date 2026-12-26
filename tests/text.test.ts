@@ -1,0 +1,79 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, test } from "vitest";
+import { countChars, decodeText, isChapterTitle, splitChapters } from "../src/text.ts";
+
+const fixture = readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url));
+
+describe("解码", () => {
+  test("UTF-8 原样读出", () => {
+    expect(decodeText(new TextEncoder().encode("林岚的信"))).toBe("林岚的信");
+  });
+
+  test("UTF-8 失败时按 GB18030 读，旧稿不乱码", () => {
+    // “第一章 信”的 GBK 编码
+    const gbk = Uint8Array.from([0xb5, 0xda, 0xd2, 0xbb, 0xd5, 0xc2, 0x20, 0xd0, 0xc5]);
+    expect(decodeText(gbk)).toBe("第一章 信");
+  });
+
+  test("记事本存成的 Unicode（UTF-16）也能读", () => {
+    const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("第一章 信", "utf16le")]);
+    expect(decodeText(utf16)).toBe("第一章 信");
+  });
+
+  test("开头的 BOM 不留在正文里", () => {
+    expect(decodeText(Uint8Array.from([0xef, 0xbb, 0xbf, 0x61]))).toBe("a");
+  });
+});
+
+describe("章节标题", () => {
+  test.each(["第一章 信", "第12章", "第三回　风雪", "　　第二章台风", "序章", "番外 弟弟", "第二节：码头", "Chapter 3"])(
+    "认得「%s」",
+    (line) => expect(isChapterTitle(line)).toBe(true),
+  );
+
+  test.each(["第二节课她睡着了", "第一章写完了，她合上本子。", "她翻到第三章", "", "第一天"])(
+    "不误认「%s」",
+    (line) => expect(isChapterTitle(line)).toBe(false),
+  );
+});
+
+describe("分章", () => {
+  test("测试稿分成三章，编号按顺序", () => {
+    const chapters = splitChapters(decodeText(fixture), "潮汐钟");
+    expect(chapters.map((c) => [c.id, c.title])).toEqual([
+      ["c1", "第一章 信"],
+      ["c2", "第二章 台风"],
+      ["c3", "第三章 考试"],
+    ]);
+    expect(chapters[0]!.text).toContain("他是左撇子");
+    expect(chapters[0]!.text).not.toContain("台风来的前一夜");
+  });
+
+  test("一个标题都没有时，整篇算一章，用文件名作标题", () => {
+    expect(splitChapters("她推开门。\n没有人。", "稿子")).toEqual([
+      { id: "c1", title: "稿子", text: "她推开门。\n没有人。" },
+    ]);
+  });
+
+  test("第一个标题之前的文字不丢", () => {
+    const chapters = splitChapters("写在前面的话\n第一章 信\n正文", "稿子");
+    expect(chapters.map((c) => [c.title, c.text])).toEqual([["开头", "写在前面的话"], ["第一章 信", "正文"]]);
+  });
+
+  test("目录里只有标题、没有正文的行不算一章", () => {
+    const chapters = splitChapters("第一章 信\n第二章 台风\n\n第一章 信\n正文一\n第二章 台风\n正文二", "稿子");
+    expect(chapters.map((c) => c.text)).toEqual(["正文一", "正文二"]);
+  });
+
+  test("Windows 换行也能分章", () => {
+    expect(splitChapters("第一章 信\r\n正文\r\n第二章 台风\r\n正文二", "稿子")).toHaveLength(2);
+  });
+
+  test("空稿子得到空列表", () => {
+    expect(splitChapters(" \n　\n", "稿子")).toEqual([]);
+  });
+});
+
+test("字数不算空白", () => {
+  expect(countChars("　　她 走了。\n")).toBe(4);
+});
