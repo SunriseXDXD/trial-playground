@@ -26,8 +26,15 @@ const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 export type ServiceOptions = { service?: string; model?: string; baseURL?: string };
 
+/** 给页面列出可选的服务商。只说密钥有没有设置，不带出密钥。Claude 可能用登录代替密钥，所以总是可选 */
+export type ServiceInfo = { id: string; label: string; model: string; keyName: string; ready: boolean };
+export function listServices(env: NodeJS.ProcessEnv = process.env): ServiceInfo[] {
+  const presets = [...PRESETS].map(([id, { label, model, keyName }]) => ({ id, label, model, keyName, ready: !!env[keyName] }));
+  return [{ id: "claude", label: "Claude", model: DEFAULT_MODEL, keyName: "ANTHROPIC_API_KEY", ready: true }, ...presets];
+}
+
 function parseAddress(address: string): { baseURL: string; local: boolean } {
-  if (!URL.canParse(address)) throw new UsageError(`--base-url 后面要写完整的地址，例如 https://api.deepseek.com，现在是：${address}`);
+  if (!URL.canParse(address)) throw new UsageError(`服务商的地址要写完整，例如 https://api.deepseek.com，现在是：${address}`);
   const { protocol, hostname } = new URL(address);
   const local = LOCAL_HOSTS.includes(hostname);
   if (protocol !== "https:" && !(protocol === "http:" && local))

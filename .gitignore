@@ -1,4 +1,5 @@
 node_modules/
+dist/
 .env
 
 # 真稿子放这里，不会被提交

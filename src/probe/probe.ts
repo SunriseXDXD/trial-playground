@@ -7,9 +7,9 @@ import type { Chapter } from "../text.ts";
 export type ProbeResult = { questions: CheckedQuestion[]; dropped: DropReason[]; replies: AiReply[] };
 
 /** 找一次问题：问 AI、核对出处、筛选 */
-export async function runProbe(chapters: Chapter[], provider: Provider): Promise<ProbeResult> {
-  const { value, replies } = await complete(provider, buildGapRequest(chapters), GapAnswer);
-  return { ...pickQuestions(value.items, chapters), replies };
+export async function runProbe(chapters: Chapter[], provider: Provider, asked: string[] = []): Promise<ProbeResult> {
+  const { value, replies } = await complete(provider, buildGapRequest(chapters, asked), GapAnswer);
+  return { ...pickQuestions(value.items, chapters, asked), replies };
 }
 
 const REASONS: Record<DropReason, string> = {

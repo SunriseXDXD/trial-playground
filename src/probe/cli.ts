@@ -1,26 +1,23 @@
 import { readFileSync } from "node:fs";
-import { basename, extname } from "node:path";
+import { basename } from "node:path";
 import { mockProvider } from "../ai/mock.ts";
 import { buildGapRequest } from "../ai/prompts.ts";
 import { chooseService } from "../ai/services.ts";
 import { MAX_MANUSCRIPT_CHARS } from "../config.ts";
 import { UsageError } from "../errors.ts";
-import { type Chapter, countChars, decodeText, splitChapters } from "../text.ts";
+import { openManuscript } from "../manuscript.ts";
+import { type Chapter, countChars } from "../text.ts";
 import { formatProbe, oneLine, runProbe } from "./probe.ts";
 import { confirmSend, readOptions, runCommand } from "./terminal.ts";
 
 function readChapters(file: string): Chapter[] {
-  if (/^\.(docx?|wps|pdf|rtf|odt)$/i.test(extname(file)))
-    throw new UsageError("现在只能读 txt。请在 Word 里把稿子“另存为”纯文本（.txt）再试。");
   let content: Buffer;
   try {
     content = readFileSync(file);
   } catch {
     throw new UsageError(`找不到或打不开这个文件：${file}`);
   }
-  const chapters = splitChapters(decodeText(content), basename(file, extname(file)));
-  if (chapters.length === 0) throw new UsageError("这个文件里没有文字。");
-  return chapters;
+  return openManuscript(basename(file), content);
 }
 
 const total = (chapters: Chapter[]) => chapters.reduce((sum, c) => sum + countChars(c.text), 0);
