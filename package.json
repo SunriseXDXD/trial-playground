@@ -1,0 +1,27 @@
+{
+  "name": "trial-playground",
+  "version": "0.0.1",
+  "private": true,
+  "description": "试错娱乐场（小说版）：从你的稿子里找出空白，用问题引导你想出下一步",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "probe": "node src/probe/cli.ts",
+    "probe:accept": "node src/probe/accept-cli.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "openai": "^7.82.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
