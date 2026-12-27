@@ -5,8 +5,6 @@ const CUSTOM = "custom";
 type Props = {
   services: ServiceInfo[];
   choice: ServiceOptions;
-  /** 自带的测试稿可以用演示数据 */
-  sample: boolean;
   disabled?: boolean;
   onChoose: (choice: ServiceOptions) => void;
 };
@@ -15,7 +13,7 @@ type Props = {
 export const isIncomplete = (choice: ServiceOptions) => !choice.service && !(choice.baseURL?.trim() && choice.model?.trim());
 
 /** 选哪家 AI 来读稿子 */
-export function ServicePicker({ services, choice, sample, disabled, onChoose }: Props) {
+export function ServicePicker({ services, choice, disabled, onChoose }: Props) {
   const selected = choice.service ?? CUSTOM;
   return (
     <>
@@ -26,7 +24,6 @@ export function ServicePicker({ services, choice, sample, disabled, onChoose }: 
           disabled={disabled}
           onChange={({ target }) => onChoose(target.value === CUSTOM ? { baseURL: "", model: "" } : { service: target.value })}
         >
-          {sample && <option value="demo">演示数据（不联网）</option>}
           {services.map(({ id, label, ready }) => (
             <option key={id} value={id}>
               {label}

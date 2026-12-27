@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { ServiceOptions } from "../src/ai/services.ts";
 import type { Archive } from "../src/store.ts";
+import { type Chapter, countChars, joinChapters } from "../src/text.ts";
 import { checkService } from "./api.ts";
 import { isIncomplete } from "./ServicePicker.tsx";
 
@@ -95,31 +96,108 @@ export function FirstRead({ bookName, chapters, chars, choice, picker, onAgree, 
   );
 }
 
+type NewBookProps = { paste: boolean; onDone: (name: string, text: string) => void; onClose: () => void };
+
+/** 新写一本，或者把已经写好的粘贴进来 */
+export function NewBook({ paste, onDone, onClose }: NewBookProps) {
+  return (
+    <Dialog title={paste ? "粘贴稿子" : "新写一本"} onClose={onClose}>
+      <form
+        className="fields"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          onDone(String(data.get("name")), String(data.get("text") ?? ""));
+        }}
+      >
+        <label className="field">
+          <span>书名</span>
+          <input name="name" className="own" required maxLength={60} pattern=".*\S.*" autoComplete="off" autoFocus />
+        </label>
+        {paste && (
+          <label className="field">
+            <span>稿子</span>
+            <textarea name="text" className="own" rows={9} required />
+          </label>
+        )}
+        <div className="actions">
+          <button type="submit" className="button primary">
+            {paste ? "下一步" : "开始写"}
+          </button>
+          <button type="button" className="button" onClick={onClose}>
+            取消
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+type PreviewProps = { bookName: string; chapters: Chapter[]; onDone: (chapters: Chapter[]) => void; onClose: () => void };
+
+/** 写入之前，先看看分章对不对 */
+export function Preview({ bookName, chapters: found, onDone, onClose }: PreviewProps) {
+  const [chapters, setChapters] = useState(found);
+  return (
+    <Dialog title={`《${bookName}》分成了 ${chapters.length} 章`} onClose={onClose}>
+      <p>{found.length > 1 ? "章名可以直接改。分错的，可以并到上一章。" : "没有认出章名，整篇算一章。打开之后，可以在正文里分章。"}</p>
+      <ol className="preview">
+        {chapters.map((chapter, i) => (
+          <li key={chapter.id}>
+            <input
+              className="own"
+              aria-label={`第 ${i + 1} 章的章名`}
+              value={chapter.title}
+              onChange={({ target }) => setChapters(chapters.with(i, { ...chapter, title: target.value }))}
+            />
+            <p>
+              {countChars(chapter.text)} 字。{chapter.text.trim().slice(0, 40)}
+            </p>
+            {i > 0 && (
+              <button type="button" className="quiet" onClick={() => setChapters(chapters.with(i - 1, joinChapters(chapters[i - 1]!, chapter)).toSpliced(i, 1))}>
+                并到上一章
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="actions">
+        <button type="button" className="button primary" autoFocus onClick={() => onDone(chapters)}>
+          打开
+        </button>
+        <button type="button" className="button" onClick={onClose}>
+          取消
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 type ConflictProps = { bookName: string; onUpdate: () => void; onCopy: () => void; onKeep: () => void; onClose: () => void };
 
 /** 同名的书已经在，内容又不一样 */
 export function Conflict({ bookName, onUpdate, onCopy, onKeep, onClose }: ConflictProps) {
   return (
     <Dialog title={`《${bookName}》已经在这里了`} onClose={onClose}>
-      <p>这个文件和上次存的内容不一样，要怎么处理？</p>
+      <p>文件里的内容和这里的不一样。可能是你在这里接着写过，也可能是文件更新了。</p>
       <ul className="choices">
         <li>
-          <button type="button" className="button primary" onClick={onUpdate}>
-            更新稿子
+          <button type="button" className="button primary" onClick={onKeep}>
+            打开这里的
           </button>
-          <p>换成文件里的内容，在这里改过的句子也会换掉。你改过的故事资料都留着；现在的稿子会先存档，随时能恢复。</p>
+          <p>接着上次写，不用这个文件。</p>
+        </li>
+        <li>
+          <button type="button" className="button" onClick={onUpdate}>
+            用文件更新主稿
+          </button>
+          <p>主稿换成文件里的内容，在这里写的也会换掉。现在的主稿会先存档，随时能恢复；枝条和你改过的故事资料都不变。</p>
         </li>
         <li>
           <button type="button" className="button" onClick={onCopy}>
             另存为一本新书
           </button>
           <p>两本都留着，资料分开整理。</p>
-        </li>
-        <li>
-          <button type="button" className="button" onClick={onKeep}>
-            打开原来的
-          </button>
-          <p>不用这个文件。</p>
         </li>
       </ul>
     </Dialog>

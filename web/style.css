@@ -229,6 +229,23 @@ textarea {
   display: grid;
   gap: 4px;
 }
+.fields {
+  display: grid;
+  gap: 14px;
+}
+.field textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--rim) / 0.22);
+  border-radius: 12px;
+  background: var(--press);
+  line-height: 1.8;
+  resize: vertical;
+}
+/* 作者自己写的 */
+.own {
+  font-family: var(--author);
+}
 .field > span,
 .hint {
   color: var(--ink-soft);
@@ -297,14 +314,53 @@ textarea {
   font-size: 18px;
   color: var(--ink-soft);
 }
-.example {
-  --size: clamp(34px, 7.1vw, 92px);
+.resume {
   position: relative;
   align-self: center;
 }
 .sentence {
-  max-width: 12.4em; /* 正好在“信”后面换行 */
+  max-width: min(100%, 78vw);
   font: 600 var(--size) / 1.42 var(--author);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+/* 还没有书时，这里就是第一个下笔的地方 */
+.begin {
+  align-self: center;
+  padding: clamp(22px, 4vh, 40px) clamp(22px, 4vw, 52px) clamp(26px, 4.4vh, 44px);
+  border-radius: 40px;
+}
+.begin form {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+}
+.begin label {
+  font-size: 20px;
+  color: var(--ink-soft);
+}
+.begin input {
+  width: 100%;
+  padding: 0 0 6px;
+  border: 0;
+  border-bottom: 2px solid var(--ink-soft);
+  background: none;
+  font: 600 clamp(40px, 8vw, 104px) / 1.4 var(--author);
+  outline: none;
+}
+.begin input:focus {
+  border-color: var(--ink);
+}
+.begin input::placeholder {
+  font-family: var(--tool);
+  font-weight: 400;
+  color: color-mix(in oklab, var(--ink-soft), transparent 65%);
+}
+.begin .button {
+  min-height: 54px;
+  padding: 0 34px;
+  border-radius: 27px;
+  font-size: 20px;
 }
 .loupe {
   position: absolute;
@@ -312,14 +368,12 @@ textarea {
   left: 0;
   width: 208px;
   height: 208px;
-  translate: calc(11.5 * var(--size) - 104px) calc(0.71 * var(--size) - 104px); /* 压在第一行最后的“信”字上 */
   transition: translate 0.18s ease-out;
   pointer-events: none;
 }
 .loupe .glass {
   height: 100%;
   border-radius: 104px; /* 折射按像素计算，不能写百分比 */
-  background: color-mix(in oklab, var(--marble-0), transparent 90%);
 }
 .books {
   display: flex;
@@ -350,16 +404,23 @@ textarea {
 }
 .slab {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 16px 40px;
   width: fit-content;
-  max-width: min(100%, 600px);
-  margin: 0.8em 0 0 auto;
-  padding: 24px 30px;
-  font-size: clamp(19px, 1.9vw, 24px);
+  max-width: 100%;
+  margin: 40px 0 0 auto;
+  padding: 22px 26px 22px 32px;
 }
-.slab .marble {
-  width: 34px;
+.slab p {
+  display: grid;
+}
+.slab strong {
+  font: 600 24px/1.5 var(--author);
+  overflow-wrap: anywhere;
+}
+.slab span {
+  color: var(--ink-soft);
 }
 .welcome > footer {
   display: grid;
@@ -991,6 +1052,37 @@ summary {
 }
 .choices p {
   color: var(--ink-soft);
+}
+.preview {
+  display: grid;
+  gap: 12px;
+  max-height: 50vh;
+  margin: 0 -10px;
+  padding: 2px 10px;
+  overflow: auto;
+}
+.preview li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+}
+.preview input {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgb(var(--rim) / 0.22);
+  border-radius: 11px;
+  background: var(--press);
+}
+.preview li p {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  padding: 0 10px;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .archives {
   max-height: 44vh;

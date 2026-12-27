@@ -1,18 +1,17 @@
 import { useEffect, useRef, useState } from "react";
-import sampleText from "../fixtures/潮汐钟.txt?raw";
 import type { ServiceInfo } from "../src/ai/services.ts";
 import type { BookSummary, BookView, OpenMode } from "../src/book.ts";
-import { openManuscript } from "../src/manuscript.ts";
+import { bookName, openFile, openManuscript } from "../src/manuscript.ts";
 import type { Chapter } from "../src/text.ts";
 import * as api from "./api.ts";
 import { Desk } from "./Desk.tsx";
-import { Conflict } from "./dialogs.tsx";
+import { Conflict, Preview } from "./dialogs.tsx";
 import { useStored } from "./stored.ts";
 import { Welcome } from "./Welcome.tsx";
 
-const SAMPLE = { name: "潮汐钟.txt", content: new TextEncoder().encode(sampleText) };
-const titlesOf = (chapters: Chapter[]) => chapters.map((c) => c.title).join("\n");
-const sampleTitles = titlesOf(openManuscript(SAMPLE.name, SAMPLE.content));
+type Incoming = { name: string; chapters: Chapter[] };
+/** 新写的一本从这里开始。首行空两格，是小说的习惯 */
+const BLANK: Chapter = { id: "c1", title: "第一章", text: "　　" };
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** 决定现在看的是书架，还是某一本书 */
@@ -23,7 +22,8 @@ export function App() {
   const [first, setFirst] = useState(false);
   const [services, setServices] = useState<ServiceInfo[]>([]);
   const [shelf, setShelf] = useState<{ folder: string; books: BookSummary[] } | null>(null);
-  const [conflict, setConflict] = useState<{ name: string; id: string; chapters: Chapter[] } | null>(null);
+  const [preview, setPreview] = useState<Incoming | null>(null);
+  const [conflict, setConflict] = useState<(Incoming & { id: string }) | null>(null);
   const [problem, setProblem] = useState("");
   const busy = useRef(false);
 
@@ -40,10 +40,10 @@ export function App() {
     setBookId(null);
     return attempt(async () => setShelf(await api.listBooks()));
   };
-  /** 打开书架上的一本。从来没整理过的，马上整理 */
-  const enter = async (id: string) => {
+  /** 打开书架上的一本。isNew：刚导入的，要问要不要整理故事资料；只问这一次 */
+  const enter = async (id: string, isNew = false) => {
     const opened = await api.viewBook(id);
-    setFirst(opened.story.unread.length === opened.chapters.length && opened.story.characters.length === 0);
+    setFirst(isNew);
     setBookId(id);
     setView(opened);
   };
@@ -62,16 +62,28 @@ export function App() {
       });
   }, []);
 
-  const openAs = (name: string, chapters: Chapter[], mode?: OpenMode) =>
+  /** 导入分两步：先看是不是新的一本，是的话给作者看过分章再写入 */
+  const consider = async (incoming: Incoming) => {
+    const { id, state } = await api.createBook(incoming.name, incoming.chapters, "look");
+    if (state === "new") setPreview(incoming);
+    else if (state === "different") setConflict({ ...incoming, id });
+    else await enter(id);
+  };
+  const bring = ({ name, chapters }: Incoming, mode: OpenMode) =>
     attempt(async () => {
+      setPreview(null);
       setConflict(null);
       const { id, state } = await api.createBook(name, chapters, mode);
-      if (state === "different") setConflict({ name, id, chapters });
-      else await enter(id);
+      await enter(id, state === "new");
     });
-  const open = (file: { name: string; content: Uint8Array }) =>
-    attempt(async () => openAs(file.name.replace(/\.[^.]*$/, ""), openManuscript(file.name, file.content)));
-  const openFile = async (file: File) => open({ name: file.name, content: new Uint8Array(await file.arrayBuffer()) });
+  const open = (file: File) =>
+    attempt(async () => consider({ name: bookName(file.name), chapters: await openFile(file.name, new Uint8Array(await file.arrayBuffer())) }));
+  const start = (name: string, text: string) =>
+    attempt(async () => {
+      if (text.trim() !== "") return consider({ name, chapters: openManuscript(`${name}.txt`, text) });
+      const { id } = await api.createBook(name, [BLANK], "copy");
+      await enter(id);
+    });
 
   // 整个页面都能接住拖进来的文件；不拦的话，浏览器会离开这个页面去显示那个文件
   useEffect(() => {
@@ -79,7 +91,7 @@ export function App() {
     const drop = (event: DragEvent) => {
       event.preventDefault();
       const file = event.dataTransfer?.files[0];
-      if (file && !busy.current) openFile(file);
+      if (file && !busy.current) open(file);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("drop", drop);
@@ -89,13 +101,12 @@ export function App() {
     };
   });
 
-  const sample = view !== null && titlesOf(view.chapters) === sampleTitles;
   return (
     <>
       {view ? (
         <Desk
-          key={`${view.id}:${sample}`}
-          {...{ view, first, sample, services, theme, problem, busy }}
+          key={view.id}
+          {...{ view, first, services, theme, problem, busy }}
           // 几件事同时进行时，只留最新的那份；已经换了一本书就不理会
           onView={(next) => setView((old) => (old?.id === next.id && old.version < next.version ? next : old))}
           onFirstDone={() => setFirst(false)}
@@ -104,14 +115,22 @@ export function App() {
         />
       ) : (
         bookId === null && (
-          <Welcome shelf={shelf} problem={problem} onOpen={openFile} onSample={() => open(SAMPLE)} onBook={(id) => attempt(() => enter(id))} />
+          <Welcome shelf={shelf} problem={problem} onOpen={open} onNew={start} onBook={(id) => attempt(() => enter(id))} />
         )
+      )}
+      {preview && (
+        <Preview
+          bookName={preview.name}
+          chapters={preview.chapters}
+          onDone={(chapters) => bring({ ...preview, chapters }, "copy")}
+          onClose={() => setPreview(null)}
+        />
       )}
       {conflict && (
         <Conflict
           bookName={conflict.id}
-          onUpdate={() => openAs(conflict.name, conflict.chapters, "update")}
-          onCopy={() => openAs(conflict.name, conflict.chapters, "copy")}
+          onUpdate={() => bring(conflict, "update")}
+          onCopy={() => bring(conflict, "copy")}
           onKeep={() =>
             attempt(async () => {
               setConflict(null);

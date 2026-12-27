@@ -1,4 +1,4 @@
-import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useMemo, useRef, useState } from "react";
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
 import type { BookView } from "../src/book.ts";
 import { fitChapters } from "../src/manuscript.ts";
@@ -30,10 +30,8 @@ type Asking = Destination & { scope: string; calls: string; onAgree: () => void;
 
 type Props = {
   view: BookView;
-  /** 刚打开、从来没整理过的稿子 */
+  /** 刚导入的稿子 */
   first: boolean;
-  /** 自带的测试稿，可以用演示数据 */
-  sample: boolean;
   services: ServiceInfo[];
   theme: string;
   problem: string;
@@ -82,7 +80,7 @@ function place(chapters: Chapter[], quote: LocatedQuote): LocatedQuote | null {
 }
 
 /** 打开着的一本书 */
-export function Desk({ view, first, sample, services, theme, problem, busy, onView, onFirstDone, onTheme, onLeave }: Props) {
+export function Desk({ view, first, services, theme, problem, busy, onView, onFirstDone, onTheme, onLeave }: Props) {
   const { id, chapters } = view;
   const last = chapters.at(-1)!.id;
   const [work, setWork] = useStored<Work>(sessionStorage, `work:${id}`, {
@@ -92,9 +90,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
     droppedNote: "",
     calls: 0,
   });
-  const [choice, setChoice] = useStored<ServiceOptions>(sessionStorage, sample ? "service:sample" : "service", {
-    service: sample ? "demo" : "claude",
-  });
+  const [choice, setChoice] = useStored<ServiceOptions>(sessionStorage, "service", { service: "claude" });
   const [tab, setTab] = useStored<(typeof TABS)[number]>(localStorage, "tab", "故事资料");
   const [open, setOpen] = useStored(localStorage, "guide", true);
   const [guideStatus, setGuideStatus] = useState(IDLE);
@@ -147,7 +143,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
     try {
       const target = await api.checkService(choice, purpose);
       const ai = { service: choice, agreedTo: target.destination };
-      if (choice.service === "demo" || agreed.has(target.destination)) return await run(ai);
+      if (agreed.has(target.destination)) return await run(ai);
       setAsking({
         ...target,
         scope,
@@ -167,23 +163,20 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
     }
   };
 
-  const count = (ai: api.Ai, calls: number) => {
-    if (ai.service.service !== "demo") setWork((w) => ({ ...w, calls: w.calls + calls }));
-  };
+  const count = (calls: number) => setWork((w) => ({ ...w, calls: w.calls + calls }));
 
   const find = async (ai: api.Ai) => {
-    const demo = ai.service.service === "demo";
-    setGuideStatus({ kind: "finding", text: demo ? "正在取演示数据" : "正在读稿子，通常要等一两分钟。你可以继续看正文。" });
+    setGuideStatus({ kind: "finding", text: "正在读稿子，通常要等一两分钟。你可以继续写。" });
     try {
       const found = await api.findQuestions({ chapters: fitChapters(upToHere).sent, asked: questions.map((q) => q.question), ...ai });
-      count(ai, found.calls);
+      count(found.calls);
       const { droppedNote } = found;
       setWork((w) => {
         if (found.questions.length === 0) return { ...w, droppedNote };
         const old = w.questions.map((q) => ({ ...q, marble: null }));
         return { ...w, droppedNote, questions: [...found.questions.map((q, i) => ({ ...q, marble: i })), ...old] };
       });
-      const none = demo ? "演示数据里没有更多问题了。想让 AI 真的读稿子，请在上面换一家服务商。" : "这一章暂时没找到好问题。换一章试试。";
+      const none = "这一章暂时没找到好问题。换一章试试。";
       const { length } = found.questions;
       setGuideStatus(note(length === 0 ? none : `找到 ${length} 个问题。点出处，可以看它在稿子里的位置。`));
     } catch (error) {
@@ -192,7 +185,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
   };
 
   /** 几章同时做。有一章出错，或作者点了停下，就不再做后面的 */
-  const each = async (ids: string[], ai: api.Ai, work: (chapterId: string) => Promise<BookView>) => {
+  const each = async (ids: string[], work: (chapterId: string) => Promise<BookView>) => {
     stopped.current = false;
     setProgress({ done: 0, total: ids.length });
     const queue = [...ids];
@@ -202,7 +195,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
         try {
           const latest = await work(queue.shift()!);
           onView(latest);
-          count(ai, latest.calls);
+          count(latest.calls);
           setProgress((p) => p && { ...p, done: p.done + 1 });
         } catch (error) {
           errors.push(error);
@@ -216,11 +209,11 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
   const read = async (ai: api.Ai) => {
     setStoryStatus({ kind: "finding", text: "正在整理故事资料，你可以继续看正文" });
     try {
-      await each(view.story.unread, ai, (chapterId) => api.readChapter(id, chapterId, ai));
+      await each(view.story.unread, (chapterId) => api.readChapter(id, chapterId, ai));
       if (stopped.current) return setStoryStatus(note("停下了。整理好的都留着，随时可以接着整理。"));
       const merged = await api.mergeStory(id, ai);
       onView(merged);
-      count(ai, merged.calls);
+      count(merged.calls);
       setStoryStatus(note("整理好了。点任何一条就能改。"));
     } catch (error) {
       setStoryStatus(problemOf(error));
@@ -235,7 +228,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
     const found = new Set<string>();
     setStoryStatus({ kind: "finding", text: "正在找稿子里要跟着改的句子" });
     try {
-      await each(chapterIds, ai, async (chapterId) => {
+      await each(chapterIds, async (chapterId) => {
         const latest = await api.reviseChapter(id, chapterId, ai);
         for (const edit of latest.edits) if (!known.has(edit.id)) found.add(edit.id);
         return latest;
@@ -261,14 +254,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
     }
   };
 
-  // 自带的测试稿用演示数据，不联网，不用问
-  useEffect(() => {
-    if (!first || !sample) return;
-    onFirstDone();
-    withConsent("read", "", "", setStoryStatus, read);
-  }, [first, sample]);
-
-  const picker = <ServicePicker services={services} choice={choice} sample={sample} disabled={busy.current} onChoose={setChoice} />;
+  const picker = <ServicePicker services={services} choice={choice} disabled={busy.current} onChoose={setChoice} />;
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
   const glyphs = backdropOf(current.title);
   const { unread } = view.story;
@@ -415,7 +401,7 @@ export function Desk({ view, first, sample, services, theme, problem, busy, onVi
         {work.calls > 0 && <span>AI 已调用 {work.calls} 次</span>}
       </Glass>
 
-      {first && !sample && (
+      {first && (
         <FirstRead
           bookName={id}
           chapters={chapters.length}
