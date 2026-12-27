@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# 双击启动的脚本，换行不对就打不开
+*.bat text eol=crlf
+*.command text eol=lf
