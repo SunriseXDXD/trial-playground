@@ -1,6 +1,7 @@
 import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import type { ServiceInfo } from "../src/ai/services.ts";
 import type { SettingsView, TestResult } from "../src/server/server.ts";
+import { MAX_STYLE_CHARS } from "../src/config.ts";
 import type { Purpose, ServiceId } from "../src/settings.ts";
 import * as api from "./api.ts";
 import { Dialog } from "./dialogs.tsx";
@@ -62,6 +63,50 @@ function Writing({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
   );
 }
 
+/** 写作风格。停下来就存，离开输入框也存。text 自己留一份，免得别的设置存好时把刚写的冲掉 */
+function WritingStyle({ settings, onSettings }: Pick<Props, "settings" | "onSettings">) {
+  const [text, setText] = useState(settings.style);
+  const [status, setStatus] = useState("");
+  const [problem, setProblem] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const save = (style: string) => {
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    api.changeSettings({ style }).then(
+      (next) => {
+        onSettings(next);
+        setProblem("");
+        setStatus("已保存。");
+      },
+      (error) => setProblem(messageOf(error)),
+    );
+  };
+  return (
+    <>
+      <label className="field">
+        <span>写作风格，可以不填</span>
+        <textarea
+          className="own"
+          rows={5}
+          maxLength={MAX_STYLE_CHARS}
+          placeholder="比如：多用短句，少用比喻。只写主角看得见的，不写心里怎么想。"
+          value={text}
+          onChange={({ target }) => {
+            setText(target.value);
+            setStatus("");
+            clearTimeout(timer.current);
+            timer.current = setTimeout(() => save(target.value), 500);
+          }}
+          onBlur={() => timer.current !== undefined && save(text)}
+        />
+      </label>
+      <p className="hint">每次让 AI 写，这段话都会加进系统提示词，和稿子一起发给 AI 服务商。没说到的，照你前文的写法。最多 {MAX_STYLE_CHARS} 字。</p>
+      <p role="status">{status}</p>
+      {problem && <p role="alert">{problem}</p>}
+    </>
+  );
+}
+
 /** 允不允许 AI 写正文。点一下马上生效 */
 function AiWrites({ settings, onSettings }: Pick<Props, "settings" | "onSettings">) {
   const [problem, setProblem] = useState("");
@@ -77,6 +122,7 @@ function AiWrites({ settings, onSettings }: Pick<Props, "settings" | "onSettings
       </label>
       <p className="hint">打开后，AI 先问清楚，再写草稿。你采用后才会放进枝条，主稿不变。</p>
       {problem && <p role="alert">{problem}</p>}
+      <WritingStyle {...{ settings, onSettings }} />
     </Section>
   );
 }

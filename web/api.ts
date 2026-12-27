@@ -23,7 +23,7 @@ async function call<T>(path: string, body?: object): Promise<T> {
 export const checkService = (purpose: Purpose) => call<{ destination: string; model: string }>("/services/check", { purpose });
 
 export const viewSettings = () => call<SettingsView>("/settings");
-export const changeSettings = (change: Partial<Pick<SettingsView, "service" | "custom" | "models" | "editor" | "aiWrites">>) => call<SettingsView>("/settings", change);
+export const changeSettings = (change: Partial<Pick<SettingsView, "service" | "custom" | "models" | "editor" | "aiWrites" | "style">>) => call<SettingsView>("/settings", change);
 /** 存一个密钥。null 是删掉 */
 export const saveKey = (service: ServiceId, key: string | null) => call<SettingsView>("/settings/key", { service, key });
 export const testConnection = () => call<TestResult>("/settings/test", {});

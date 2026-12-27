@@ -516,7 +516,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     setFocus({ id: `draft:${draftId}`, quote: { chapterId, start, end: start + first!.length, text: first! }, marble: null, at: Date.now() });
     setPenStatus(note(`草稿已接在「${chapter.title}」后面。`));
   };
-  const askToWrite = (run: (ai: api.Ai) => Promise<void>) => withConsent("think", `${sending}，加上你写的要求和回答，`, WRITING_CALLS, setPenStatus, run);
+  const askToWrite = (run: (ai: api.Ai) => Promise<void>) => withConsent("think", `${sending}，加上你写的要求${settings?.style ? "、回答和写作风格" : "和回答"}，`, WRITING_CALLS, setPenStatus, run);
   const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
   const download = (branch: string, format: "docx" | "txt") =>
     saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch, format), download: "" }).click(), tell);
@@ -685,6 +685,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                 <Writer
                   {...{ chapters, scope, picker, drafts, nameOf }}
                   allowed={settings && settings.aiWrites}
+                  styled={!!settings?.style}
                   branch={view.branch}
                   chapter={upToHere.at(-1)!}
                   commissions={view.commissions}

@@ -10,6 +10,8 @@ import type { Drafts, Status } from "./Guide.tsx";
 type Props = {
   /** 作者允许过 AI 写。设置还没读出来时为空 */
   allowed: boolean | null;
+  /** 作者在设置里定过写作风格 */
+  styled: boolean;
   branch: string;
   /** 接在哪一章后面 */
   chapter: Chapter;
@@ -50,7 +52,7 @@ export const activeOn = (commissions: Commission[], branch: string) =>
 const About = ({ chars }: { chars: number }) => <>约 {chars} 字</>;
 
 /** 开头：想写什么，写多长 */
-function Start({ chapter, drafts, scope, picker, busy, onDraft, onStart }: Pick<Props, "chapter" | "drafts" | "scope" | "picker" | "onDraft" | "onStart"> & { busy: boolean }) {
+function Start({ chapter, styled, drafts, scope, picker, busy, onDraft, onStart }: Pick<Props, "chapter" | "styled" | "drafts" | "scope" | "picker" | "onDraft" | "onStart"> & { busy: boolean }) {
   return (
     <form
       className="fields"
@@ -85,6 +87,7 @@ function Start({ chapter, drafts, scope, picker, busy, onDraft, onStart }: Pick<
       <p className="hint">
         写好后，接在「{chapter.title}」后面。{scope.text}
       </p>
+      <p className="hint">{styled ? "会照「设置」里的写作风格来写。" : "想定下文风，就在「设置」里填写作风格。"}</p>
       {picker}
     </form>
   );
@@ -210,7 +213,7 @@ function EditPoints({ commission, drafts, onDraft, onWrite, onCancel }: Pick<Pro
 }
 
 /** 让 AI 写一段：先问清楚，再列要点、写草稿，作者采用了才进稿子 */
-export function Writer({ allowed, branch, chapter, chapters, commissions, drafts, focusId, scope, status, picker, nameOf, ...on }: Props) {
+export function Writer({ allowed, styled, branch, chapter, chapters, commissions, drafts, focusId, scope, status, picker, nameOf, ...on }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const busy = status.kind === "finding";
   const now = activeOn(commissions, branch);
@@ -237,7 +240,7 @@ export function Writer({ allowed, branch, chapter, chapters, commissions, drafts
   return (
     <>
       {!allowed && invite}
-      {allowed && !now && <Start {...{ chapter, drafts, scope, picker, busy }} onDraft={on.onDraft} onStart={on.onStart} />}
+      {allowed && !now && <Start {...{ chapter, styled, drafts, scope, picker, busy }} onDraft={on.onDraft} onStart={on.onStart} />}
 
       <div role="status" className="status" data-kind={status.kind}>
         {busy && (
