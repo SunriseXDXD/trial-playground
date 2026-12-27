@@ -208,6 +208,10 @@ textarea {
 .button:hover:not(:disabled) {
   background: color-mix(in oklab, var(--press), var(--ink) 12%);
 }
+a.button {
+  color: inherit;
+  text-decoration: none;
+}
 .button.primary {
   border-color: transparent;
   background: var(--action);
@@ -269,6 +273,8 @@ textarea {
   gap: 14px;
 }
 .field textarea {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-soft), transparent 45%) transparent;
   width: 100%;
   padding: 10px 12px;
   border: 1px solid rgb(var(--rim) / 0.22);
@@ -294,6 +300,10 @@ textarea {
   border: 1px solid rgb(var(--rim) / 0.22);
   border-radius: 12px;
   background: var(--press);
+}
+.field input::placeholder {
+  color: var(--ink-soft);
+  opacity: 1;
 }
 .field option {
   background: var(--pane-solid);
@@ -462,6 +472,7 @@ textarea {
   gap: 14px;
 }
 .welcome > footer p {
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
 }
 .welcome > footer [role="alert"] {
@@ -1789,17 +1800,24 @@ summary {
 }
 /* 设置：左边是名字，右边是能改的 */
 .settings {
-  max-width: min(800px, calc(100vw - 40px));
   width: 100%;
+  max-width: min(800px, calc(100vw - 40px));
+  max-height: calc(100vh - 48px);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
 }
-.settings > section {
+.settings > .scroll {
+  margin-right: -20px;
+  padding-right: 20px;
+}
+.settings section {
   display: grid;
   grid-template-columns: 8em minmax(0, 1fr);
   gap: 12px 24px;
   padding: 18px 0;
   border-top: 1px solid color-mix(in oklab, var(--ink-soft), transparent 78%);
 }
-.settings > section > div {
+.settings section > div {
   display: grid;
   gap: 14px;
 }
@@ -1821,7 +1839,10 @@ summary {
 .specimen {
   font: 400 var(--own-size) / var(--own-leading) var(--author);
 }
-.path {
+.settings p {
+  overflow-wrap: anywhere;
+}
+.where {
   font-weight: 600;
 }
 .check {
@@ -1844,7 +1865,7 @@ summary {
   height: 42px;
 }
 @media (max-width: 640px) {
-  .settings > section {
+  .settings section {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -217,7 +217,7 @@ function Books({ settings, onMove }: Pick<Props, "settings" | "onMove">) {
   const [problem, setProblem] = useState("");
   return (
     <Section title="稿子放在哪里">
-      <p className="path">{folder}</p>
+      <p className="where">{folder}</p>
       {fixed ? (
         <p className="hint">这个位置是用环境变量 TRIAL_PLAYGROUND_BOOKS 指定的，要换的话请改它。</p>
       ) : (
@@ -266,17 +266,19 @@ function Books({ settings, onMove }: Pick<Props, "settings" | "onMove">) {
 export function Settings({ settings, onSettings, onMove, onClose }: Props) {
   return (
     <Dialog title="设置" className="settings" onClose={onClose}>
-      <Writing {...{ settings, onSettings }} />
-      <Service {...{ settings, onSettings }} />
-      <Books {...{ settings, onMove }} />
-      <Section title="使用记录">
-        <p>工具会在每本书的文件夹里记下你什么时候找了问题、答了问题、写了多少字，用来看这些问题有没有帮上忙。只记时间、字数和编号，不记稿子、问题和答案的内容，也不会上传。</p>
-        <div className="actions">
-          <a className="button" href={api.USAGE_URL} download>
-            导出使用记录
-          </a>
-        </div>
-      </Section>
+      <div className="scroll">
+        <Writing {...{ settings, onSettings }} />
+        <Service {...{ settings, onSettings }} />
+        <Books {...{ settings, onMove }} />
+        <Section title="使用记录">
+          <p>工具会在每本书的文件夹里记下你什么时候找了问题、答了问题、写了多少字，用来看这些问题有没有帮上忙。只记时间、字数和编号，不记稿子、问题和答案的内容，也不会上传。</p>
+          <div className="actions">
+            <a className="button" href={api.USAGE_URL} download>
+              导出使用记录
+            </a>
+          </div>
+        </Section>
+      </div>
       <div className="actions">
         <button type="button" className="button" onClick={onClose}>
           关闭
