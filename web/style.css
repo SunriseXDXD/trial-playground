@@ -44,8 +44,10 @@
   --on-action: #edf6f1;
 }
 
-/* 在枝条上：换成一块钴蓝玻璃，一眼就知道不是主稿。蓝弹珠在蓝玻璃上看不清，换成绿的 */
-:root[data-place="branch"] {
+/* 在枝条上：换成一块钴蓝玻璃，一眼就知道不是主稿。蓝弹珠在蓝玻璃上看不清，换成绿的。
+   收拢页里，每条枝也是一块钴蓝玻璃 */
+:root[data-place="branch"],
+.pane {
   --edge: #0b2348;
   --edge-lit: #173f7a;
   --edge-bright: #3d7cc9;
@@ -58,7 +60,8 @@
   --action: #eef4fc;
   --on-action: #0b2348;
 }
-:root[data-place="branch"][data-theme="day"] {
+:root[data-place="branch"][data-theme="day"],
+:root[data-theme="day"] .pane {
   --edge: #bdd0ec;
   --edge-lit: #e3ecf9;
   --edge-bright: #93b3e0;
@@ -812,13 +815,17 @@ textarea {
 }
 .limb {
   display: flex;
+  flex-wrap: wrap; /* 名字至少占 13 个字宽，放不下时按钮换到下一行 */
   align-items: center;
-  gap: 8px;
+  gap: 0 2px;
   padding: 4px 0;
+}
+.limb-tools {
+  padding-left: 6px;
 }
 .limb .open {
   display: grid;
-  flex: 1;
+  flex: 1 1 18em;
   min-width: 0;
   padding: 8px 16px 10px;
   border: 0;
@@ -853,6 +860,276 @@ textarea {
 .tree .hint {
   max-width: 30em;
   padding: 18px 16px;
+}
+
+.withered summary {
+  padding: 14px 16px 6px;
+}
+
+/* 收拢：枝条并排，每条是一块蓝玻璃，同一章左右对齐 */
+.desk[data-page="converge"] {
+  --shelf: 0px;
+  --guide: 0px;
+}
+.desk[data-page="converge"] .backdrop {
+  display: none; /* 这里要看清字 */
+}
+.converge {
+  position: absolute;
+  inset: calc(var(--gap) + 58px) 0 calc(var(--gap) + 56px);
+  padding: 14px max(var(--gap) * 2, (100vw - 1480px) / 2) 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-soft), transparent 45%) transparent;
+}
+.converge > header {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  max-width: 56em;
+  padding: 0 24px;
+}
+.converge > header .quiet {
+  margin-left: -10px;
+}
+.converge h1 {
+  font-size: 26px;
+  line-height: 1.45;
+  text-wrap: pretty;
+  outline: none;
+}
+.converge h1.own,
+.converge h1 .own {
+  font-weight: 600;
+}
+.done:not(:empty) {
+  width: fit-content;
+  margin: 12px 0 0;
+  padding: 10px 24px;
+  border-radius: 20px;
+  background: var(--press);
+}
+.panes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: auto auto repeat(var(--rows), auto) 1fr;
+  gap: 0 18px;
+  min-height: min(520px, 60vh);
+  margin-top: 16px;
+}
+.panes[data-count="1"] {
+  grid-template-columns: minmax(0, 820px);
+}
+.pane {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-rows: subgrid;
+  border: 1px solid rgb(var(--rim) / 0.2);
+  border-radius: 28px;
+  background: color-mix(in oklab, var(--pane-solid), transparent 14%);
+  color: var(--ink);
+  box-shadow: 0 24px 60px -24px var(--shade);
+}
+.pane > * {
+  min-width: 0;
+  padding: 0 28px;
+}
+.pane > header {
+  position: sticky;
+  top: -14px; /* 抵掉外面的留白 */
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 12px;
+  padding-block: 16px 10px;
+  border-radius: 28px 28px 0 0;
+  background: var(--pane-solid);
+}
+.pane > header h2,
+.pane > header select {
+  min-width: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pane > header select {
+  width: 100%;
+  margin-left: -12px;
+  padding: 4px 8px;
+  border: 1px solid rgb(var(--rim) / 0.22);
+  border-radius: 12px;
+  background: var(--press);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.pane option {
+  background: var(--pane-solid);
+  font-size: 16px;
+}
+.pane > header .hint {
+  grid-column: 1 / -1;
+}
+.about {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding-bottom: 8px !important;
+}
+.chapter-cell {
+  padding-block: 14px 18px !important;
+}
+.chapter-cell {
+  border-top: 1px solid color-mix(in oklab, var(--ink-soft), transparent 78%);
+}
+.chapter-cell h3 {
+  font-size: 19px;
+  font-weight: 600;
+}
+.pane > footer {
+  position: sticky;
+  bottom: -24px;
+  align-self: end;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-block: 12px 14px;
+  border-radius: 0 0 28px 28px;
+  background: var(--pane-solid);
+}
+
+/* 改过的段落。两边都是作者写的，都用宋体 */
+.passages {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  font: 17px/1.85 var(--author);
+  text-autospace: no-autospace;
+  overflow-wrap: anywhere;
+}
+.passages ins {
+  text-decoration: none;
+}
+.passages [data-kind="added"] {
+  padding-left: 13px;
+  border-left: 3px solid var(--edge-bright);
+}
+.passages [data-kind="changed"] ins,
+.beside mark {
+  color: inherit;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--edge-bright), transparent 55%);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--edge-bright), transparent 55%);
+}
+.passages del {
+  color: var(--ink-soft);
+  text-decoration-thickness: 1.5px;
+}
+.fold summary {
+  font: 15px/1.6 var(--tool);
+}
+.fold p {
+  padding: 4px 0;
+  color: var(--ink-soft);
+}
+.notes-found {
+  display: grid;
+  gap: 4px;
+}
+
+/* 采用之前的一步 */
+.adopt {
+  display: grid;
+  gap: 30px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+.adopt > header,
+.adopt > section {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.adopt > section > * {
+  max-width: 46em;
+}
+.adopt h2 {
+  font-size: 20px;
+}
+.adopt .step,
+.adopt .conflict {
+  width: 100%;
+  max-width: none;
+}
+.step {
+  padding: 4px 18px;
+  border-radius: 16px;
+  background: var(--press);
+}
+.step summary {
+  padding: 6px 0;
+}
+.step summary .own,
+.conflict legend .own {
+  margin-right: 12px;
+  color: var(--ink);
+  font-size: 18px;
+}
+.step .passages {
+  max-width: 40em;
+  padding: 4px 0 14px;
+}
+.conflict {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 24px 20px;
+  border: 1px solid rgb(var(--rim) / 0.28);
+  border-radius: 24px;
+}
+.conflict legend {
+  padding: 0 10px;
+}
+.picks,
+.beside > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 32px;
+}
+.beside > [data-kind="added"] {
+  padding: 0;
+  border: 0;
+}
+.picks label,
+.basis label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.picks input,
+.basis input {
+  flex: none;
+  accent-color: var(--action);
+}
+.basis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.basis legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.adopt .fields {
+  justify-items: stretch;
 }
 
 .guide {
@@ -1619,6 +1896,41 @@ summary {
   }
   .manuscript[data-hidden] {
     display: none;
+  }
+  .converge {
+    position: relative;
+    inset: auto;
+    padding: 0;
+    overflow: visible;
+  }
+  .panes,
+  .panes[data-count="1"] {
+    grid-template: none;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+  }
+  .pane {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+  .pane > * {
+    padding-inline: 18px;
+  }
+  .pane > header {
+    top: 0;
+  }
+  .pane > footer {
+    bottom: 0;
+  }
+  .chapter-cell[data-empty] {
+    display: none;
+  }
+  .conflict {
+    padding-inline: 14px;
+  }
+  .picks,
+  .beside > div {
+    column-gap: 16px;
   }
   .path,
   .notice {

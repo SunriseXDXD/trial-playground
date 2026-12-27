@@ -1,15 +1,16 @@
 import { type ReactNode, useState } from "react";
 import { ALIVE_CHARS, MAIN, MAX_BRANCH_NAME, MAX_SEEDS } from "../src/config.ts";
 import type { Chapter } from "../src/text.ts";
-import type { BranchView, Question } from "../src/tree.ts";
+import type { BranchView, Question, Why } from "../src/tree.ts";
 import { Dialog, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
-import { pathTo } from "./passages.ts";
+import { isWithered, pathTo } from "./passages.ts";
+import { PutAway, whyOf } from "./Why.tsx";
 
 /** 种子要写满 300 字，所以写明还差多少 */
 export function growth({ status, written }: BranchView): string {
   if (status === "seed") return `种子，新增 ${written} / ${ALIVE_CHARS} 字`;
-  return `${status === "alive" ? "活枝" : "搁置"}，新增 ${written} 字`;
+  return `${{ alive: "活枝", adopted: "已采用", parked: "搁置", dead: "枯枝" }[status]}，新增 ${written} 字`;
 }
 
 type PathProps = {
@@ -85,13 +86,15 @@ type TreeProps = {
   chapters: Chapter[];
   onOpen: (branch: string) => void;
   onQuestion: (question: Question) => void;
+  /** 去比较长在 parentId 下面的枝条，先看 first 这一条 */
+  onConverge: (parentId: string, first?: string) => void;
   onExport: (branch: string) => void;
-  onPark: (branch: string, reason: string) => void;
+  onPark: (branch: string, why: Why) => void;
   onUnpark: (branch: string) => void;
 };
 
-/** 树页：主稿、问题和所有枝条。点枝条就打开它，点问题就回到提它的地方 */
-export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion, onExport, onPark, onUnpark }: TreeProps) {
+/** 树页：主稿、问题和所有枝条。点枝条就打开它；点问题去比较它下面的枝条，还没有枝条的回到提它的地方 */
+export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion, onConverge, onExport, onPark, onUnpark }: TreeProps) {
   const [parking, setParking] = useState<BranchView | null>(null);
   const titleOf = (chapterId: string) => chapters.find((c) => c.id === chapterId)?.title;
   const row = (id: string, title: string, about: ReactNode, tools?: ReactNode) => (
@@ -103,29 +106,38 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
           {about}
         </span>
       </button>
-      {tools}
-      <button type="button" className="quiet" aria-label={`导出${title}`} onClick={() => onExport(id)}>
-        导出 txt
-      </button>
+      <div className="limb-tools">
+        {tools}
+        <button type="button" className="quiet" aria-label={`导出${title}`} onClick={() => onExport(id)}>
+          导出 txt
+        </button>
+      </div>
     </div>
   );
   const limb = (b: BranchView) => {
     const start = titleOf(b.startChapterId);
-    const parked = b.status === "parked";
+    const put = b.status !== "seed" && b.status !== "alive";
     return (
       <li key={b.id}>
         {row(
           b.id,
           b.title,
           <>
-            {growth(b)}。{parked && `理由：${b.reason}。`.replace(/([。！？…])。$/, "$1")}
+            {growth(b)}。{put && `理由：${whyOf(b)}`}
             {start && `从「${start}」分出去，`}
             {timeOf(b.savedAt)}
             {"\u00a0"}保存
           </>,
-          <button type="button" className="quiet" aria-label={`${parked ? "恢复" : "搁置"}${b.title}`} onClick={() => (parked ? onUnpark(b.id) : setParking(b))}>
-            {parked ? "恢复" : "搁置"}
-          </button>,
+          <>
+            <button type="button" className="quiet" aria-label={`收拢${b.title}`} onClick={() => onConverge(b.parentId, b.id)}>
+              收拢
+            </button>
+            {b.status !== "adopted" && (
+              <button type="button" className="quiet" aria-label={`${put ? "恢复" : "搁置"}${b.title}`} onClick={() => (put ? onUnpark(b.id) : setParking(b))}>
+                {put ? "恢复" : "搁置"}
+              </button>
+            )}
+          </>,
         )}
         {under(b.id)}
       </li>
@@ -134,19 +146,24 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
   const under = (parentId: string) => {
     // 只问过、没答也没开枝的问题不放在树上，免得看不清
     const asked = questions.filter((q) => q.parentId === parentId && (q.answer !== null || q.type === "own"));
-    const grown = branches.filter((b) => b.parentId === parentId);
-    if (asked.length + grown.length === 0) return null;
+    const all = branches.filter((b) => b.parentId === parentId);
+    if (asked.length + all.length === 0) return null;
+    const withered = all.filter((b) => isWithered([...branches, ...questions], b.id, branch));
+    const grown = all.filter((b) => !withered.includes(b));
     return (
       <ul>
         {asked.map((question) => {
           const { id, answer, chapterId, type } = question;
           const chapter = titleOf(chapterId);
+          const below = branches.filter((b) => b.parentId === id);
+          const settled = below.some((b) => b.status === "adopted") && below.every((b) => b.status !== "seed" && b.status !== "alive");
           return (
             <li key={id}>
               <div className="limb">
-                <button type="button" className="open asked" onClick={() => onQuestion(question)}>
+                <button type="button" className="open asked" onClick={() => (below.length > 0 ? onConverge(id) : onQuestion(question))}>
                   <strong className={type === "own" ? "own" : undefined}>{question.question}</strong>
                   <span>
+                    {settled && "已收拢。"}
                     {chapter && `在「${chapter}」提的。`}
                     {answer === null ? "还没有回答" : "你的答案："}
                     {answer && <span className="own">{answer}</span>}
@@ -158,6 +175,14 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
           );
         })}
         {grown.map(limb)}
+        {withered.length > 0 && (
+          <li>
+            <details className="withered">
+              <summary>枯枝（{withered.length}）</summary>
+              <ul>{withered.map(limb)}</ul>
+            </details>
+          </li>
+        )}
       </ul>
     );
   };
@@ -171,58 +196,35 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
         )}
       </article>
       {parking && (
-        <Dialog title={`搁置「${parking.title}」`} onClose={() => setParking(null)}>
-          <p>写的字都留着，随时能打开，也能恢复。</p>
-          <Reason
-            onDone={(reason) => {
-              setParking(null);
-              onPark(parking.id, reason);
-            }}
-            onCancel={() => setParking(null)}
-          />
-        </Dialog>
+        <PutAway
+          branch={parking}
+          as="parked"
+          onDone={(why) => {
+            setParking(null);
+            onPark(parking.id, why);
+          }}
+          onClose={() => setParking(null)}
+        />
       )}
     </main>
   );
 }
 
-/** 搁置的理由 */
-function Reason({ onDone, onCancel }: { onDone: (reason: string) => void; onCancel: () => void }) {
-  return (
-    <form
-      className="fields"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onDone(String(new FormData(event.currentTarget).get("reason")));
-      }}
-    >
-      <label className="field">
-        <span>为什么先放下？写一句，以后回来看得懂</span>
-        <input name="reason" className="own" required maxLength={200} pattern=".*\S.*" autoComplete="off" autoFocus />
-      </label>
-      <div className="actions">
-        <button type="submit" className="button primary">
-          搁置
-        </button>
-        <button type="button" className="button" onClick={onCancel}>
-          取消
-        </button>
-      </div>
-    </form>
-  );
-}
-
-type FullProps = { seeds: BranchView[]; onOpen: (branch: string) => void; onPark: (branch: string, reason: string) => void; onClose: () => void };
+type FullProps = { seeds: BranchView[]; onOpen: (branch: string) => void; onPark: (branch: string, why: Why) => void; onClose: () => void };
 
 /** 种子满了：先写一条，或者搁置一条 */
 export function Full({ seeds, onOpen, onPark, onClose }: FullProps) {
   const [parking, setParking] = useState<BranchView | null>(null);
   if (parking)
     return (
-      <Dialog key="reason" title={`搁置「${parking.title}」`} onClose={onClose}>
-        <p>写的字都留着，随时能打开，也能恢复。搁置之后，就能接着开新的枝条。</p>
-        <Reason onDone={(reason) => onPark(parking.id, reason)} onCancel={() => setParking(null)} />
-      </Dialog>
+      <PutAway
+        key="reason"
+        branch={parking}
+        as="parked"
+        more="搁置之后，就能接着开新的枝条。"
+        onDone={(why) => onPark(parking.id, why)}
+        onClose={() => setParking(null)}
+      />
     );
   return (
     <Dialog key="full" title={`已经有 ${seeds.length} 颗种子了`} onClose={onClose}>

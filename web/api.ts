@@ -1,9 +1,9 @@
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import type { Arrangement, BookSummary, BookView, EditAction, Forking, OpenMode, Writing } from "../src/book.ts";
+import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Writing } from "../src/book.ts";
 import type { Archive } from "../src/store.ts";
 import type { Change } from "../src/story.ts";
 import type { Chapter } from "../src/text.ts";
-import type { PushKind } from "../src/tree.ts";
+import type { PushKind, Why } from "../src/tree.ts";
 
 /** 用哪家 AI，以及作者同意发到哪里 */
 export type Ai = { service: ServiceOptions; agreedTo: string };
@@ -39,7 +39,12 @@ export const saveOnLeave = (id: string, body: string) =>
 export const arrangeChapters = (id: string, branch: string, how: Arrangement) => on(id, "/arrange", { branch, ...how });
 export const forkBranch = (id: string, from: Forking) => on(id, "/branches", from);
 export const openBranch = (id: string, branch: string) => on(id, "/branches/open", { branch });
-export const parkBranch = (id: string, branch: string, reason: string) => on(id, "/branches/park", { branch, reason });
+export const compareBranch = (id: string, branch: string) => call<Comparison>(pathOf(id, `/branches/compare?branch=${encodeURIComponent(branch)}`));
+export const checkImpact = (id: string, at: { branch: string; chapterId: string; stamp: string }, ai: Ai) =>
+  call<{ comparison: Comparison; calls: number }>(pathOf(id, "/branches/impact"), { ...at, ...ai });
+export const adoptBranch = (id: string, adopting: Adopting) => on(id, "/branches/adopt", adopting);
+export const parkBranch = (id: string, branch: string, why: Why) => on(id, "/branches/park", { branch, ...why });
+export const witherBranch = (id: string, branch: string, why: Why) => on(id, "/branches/wither", { branch, ...why });
 export const unparkBranch = (id: string, branch: string) => on(id, "/branches/unpark", { branch });
 /** 从开头读到 chapterId 这一章 */
 export const findQuestions = (id: string, branch: string, chapterId: string, ai: Ai) =>

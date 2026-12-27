@@ -9,6 +9,7 @@ import { type Chapter, countChars } from "../src/text.ts";
 import type { PushKind, Question } from "../src/tree.ts";
 import * as api from "./api.ts";
 import { Aim, Fork, Full, growth, Path, Tree } from "./Branches.tsx";
+import { Converge } from "./Converge.tsx";
 import { Archives, Consent, type Destination, FirstRead, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
 import { type Drafts, Guide, OWN, type Status } from "./Guide.tsx";
@@ -100,7 +101,9 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const [focus, setFocus] = useState<Focus | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [archives, setArchives] = useState<Archive[] | null>(null);
-  const [page, setPage] = useState<"text" | "tree">("text");
+  const [page, setPage] = useState<"text" | "tree" | "converge">("text");
+  /** 收拢页比较长在哪里的枝条，先看哪一条 */
+  const [converging, setConverging] = useState<{ parentId: string; first: string | null } | null>(null);
   /** 正在开枝：从哪个问题开，或者直接开 */
   const [forking, setForking] = useState<{ question: Question | null } | null>(null);
   const [droppedNote, setDroppedNote] = useState("");
@@ -368,14 +371,23 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
     if (gone >= 0) turnTo((done.chapters[gone - 1] ?? done.chapters[0]!).id);
   };
   /** 换枝条。还停在同一章；AI 正在查的是原来那条枝，不再往下查 */
-  const goTo = async (work: () => Promise<BookView>) => {
+  const switchTo = async (work: () => Promise<BookView>): Promise<boolean> => {
     stopped.current = true;
-    if (!(await act(work))) return;
-    setPage("text");
+    if (!(await act(work))) return false;
     // 「找到 3 个问题」说的是刚才那条枝
     setGuideStatus((status) => (status.kind === "finding" ? status : IDLE));
     setDroppedNote("");
+    return true;
   };
+  const goTo = async (work: () => Promise<BookView>) => {
+    if (await switchTo(work)) setPage("text");
+  };
+  /** 去收拢页。先存完刚写的，比较的才是现在的样子 */
+  const converge = (parentId: string, first: string | null = null) =>
+    saver.flush().then(() => {
+      setConverging({ parentId, first });
+      setPage("converge");
+    }, tell);
   const nameOf = (branch: string) => {
     const title = latest.current.branches.find((b) => b.id === branch)?.title;
     return title ? `「${title}」` : "主稿";
@@ -405,14 +417,14 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const seeds = view.branches.filter((b) => b.status === "seed");
 
   return (
-    <div className="desk" data-guide={open} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
+    <div className="desk" data-guide={open} data-page={page} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
       <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as CSSProperties}>
         {glyphs}
       </div>
 
       <Manuscript
           {...{ marks, landing, locked, box }}
-          hidden={page === "tree"}
+          hidden={page !== "text"}
           branch={view.branch}
           chapter={current}
           focus={focused}
@@ -427,9 +439,29 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
           questions={view.questions}
           onOpen={openBranch}
           onQuestion={seeQuestion}
+          onConverge={converge}
           onExport={exportText}
-          onPark={(branch, reason) => act(() => api.parkBranch(id, branch, reason))}
+          onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
           onUnpark={(branch) => act(() => api.unparkBranch(id, branch))}
+        />
+      )}
+      {page === "converge" && converging && (
+        <Converge
+          {...{ view, drafts }}
+          {...converging}
+          onOpen={openBranch}
+          onQuestion={seeQuestion}
+          onSee={async (into, { chapterId, quote }) => {
+            if (into !== view.branch && !(await switchTo(() => api.openBranch(id, into)))) return;
+            setWork((w) => ({ ...w, currentId: chapterId }));
+            jump(`impact:${chapterId}:${quote.start}`, { chapterId, ...quote });
+          }}
+          onPut={(branch, as, why) => act(() => (as === "dead" ? api.witherBranch : api.parkBranch)(id, branch, why))}
+          onRestore={(branch) => act(() => api.unparkBranch(id, branch))}
+          onAdopt={(adopting) => switchTo(() => api.adoptBranch(id, adopting))}
+          onConsent={withConsent}
+          onCalls={count}
+          onDraft={draft}
         />
       )}
       <Path
@@ -444,23 +476,25 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
       />
       {pinned && <Aim key={view.branch} {...pinned} />}
 
-      <Shelf
-        {...{ chapters, questions, theme, onTheme, onLeave }}
-        bookName={id}
-        currentId={page === "text" ? current.id : null}
-        onTurn={turnTo}
-        onArrange={arrange}
-        onSplit={(chapterId) => arrange({ action: "split", chapterId, at: box.current!.selectionStart })}
-        onArchives={() =>
-          saver
-            .flush("auto")
-            .then(() => api.listArchives(id))
-            .then(({ archives }) => setArchives(archives), tell)
-        }
-        onExport={() => exportText(view.branch)}
-      />
+      {page !== "converge" && (
+        <Shelf
+          {...{ chapters, questions, theme, onTheme, onLeave }}
+          bookName={id}
+          currentId={page === "text" ? current.id : null}
+          onTurn={turnTo}
+          onArrange={arrange}
+          onSplit={(chapterId) => arrange({ action: "split", chapterId, at: box.current!.selectionStart })}
+          onArchives={() =>
+            saver
+              .flush("auto")
+              .then(() => api.listArchives(id))
+              .then(({ archives }) => setArchives(archives), tell)
+          }
+          onExport={() => exportText(view.branch)}
+        />
+      )}
 
-      {open ? (
+      {page === "converge" ? null : open ? (
         <Glass className="panel guide" role="complementary" aria-label={tab}>
           <header>
             <div role="tablist" className="switch" aria-label="右边显示什么">
@@ -512,6 +546,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
                 }
                 onFork={(question) => setForking({ question })}
                 onOpen={openBranch}
+                onConverge={converge}
               />
             ) : (
               <StoryPanel
@@ -601,7 +636,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
               setForking(null);
               openBranch(branch);
             }}
-            onPark={(branch, reason) => act(() => api.parkBranch(id, branch, reason))}
+            onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
             onClose={() => setForking(null)}
           />
         ) : (

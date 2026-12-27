@@ -129,7 +129,7 @@ export type Comparison = {
   /** 采用的话，上一级哪几章会变 */
   steps: Step[];
   /** 影响检查。chapterIds 是下一次要查的几章，more 是之后还剩几章；cut：改动太长，只带前面的去查 */
-  impact: { chapterIds: string[]; more: number; checked: string[]; notes: ImpactNote[]; cut: boolean };
+  impact: { chapterIds: string[]; more: number; checked: string[]; notes: (ImpactNote & { title: string })[]; cut: boolean };
 };
 export type Adopting = Why & { branch: string; stamp: string; choices: Record<string, Choice> };
 /** look：只看看是不是新书，不写入。ask：内容不一样时先问作者 */
@@ -528,10 +528,10 @@ export function openLibrary(root: string) {
     const left = done ? [] : chaptersAfter(versions, steps, storyOn(state, into, versions.up)).filter((c) => !checked.includes(c));
     // 作者已经改掉的那几句不再列
     const still = notes.flatMap((note) => {
-      const text = versions.up.find((c) => c.id === note.chapterId)?.text ?? "";
-      if (text.startsWith(note.quote.text, note.quote.start)) return [note];
+      const { title, text } = versions.up.find((c) => c.id === note.chapterId) ?? { title: "", text: "" };
+      if (text.startsWith(note.quote.text, note.quote.start)) return [{ ...note, title }];
       const quote = checkQuote(text, note.quote.text);
-      return quote ? [{ ...note, quote }] : [];
+      return quote ? [{ ...note, title, quote }] : [];
     });
     const impact = {
       chapterIds: left.slice(0, MAX_IMPACT_CHAPTERS),

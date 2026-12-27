@@ -103,7 +103,7 @@ describe("影响检查：和一条枝一起", () => {
     const first = await shelf.library.impact(id, { branch, chapterId: "c2", stamp }, provider);
     expect(first.calls).toBe(1);
     expect(first.comparison.impact).toMatchObject({ chapterIds: ["c3"], checked: ["c2"] });
-    expect(first.comparison.impact.notes).toHaveLength(1);
+    expect(first.comparison.impact.notes).toMatchObject([{ chapterId: "c2", title: chapters[1]!.title }]);
     expect(seen[0]).toContain("交给了弟弟");
     expect(seen[0]).not.toContain(chapters[2]!.text.slice(0, 20));
     expect((await shelf.library.impact(id, { branch, chapterId: "c2", stamp }, provider)).calls).toBe(0);

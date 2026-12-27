@@ -38,6 +38,8 @@ type Props = {
   onPush: (id: string, kind: PushKind) => void;
   onFork: (question: AskedQuestion) => void;
   onOpen: (branch: string) => void;
+  /** 去比较这个问题下面的枝条 */
+  onConverge: (questionId: string) => void;
 };
 
 /** 哪种推法什么时候有用 */
@@ -140,6 +142,9 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
                 {b.title}
               </button>
             ))}
+            <button type="button" className="quiet" onClick={() => on.onConverge(id)}>
+              收拢
+            </button>
           </p>
         )}
       </div>

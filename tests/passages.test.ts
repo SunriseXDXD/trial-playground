@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { Question } from "../src/tree.ts";
-import { place, shiftMarks, toAsked, toLines, toPieces } from "../web/passages.ts";
+import type { BranchView, Question } from "../src/tree.ts";
+import { alignRows, besides, foldSame, isWithered, place, shiftMarks, toAsked, toLines, toPieces } from "../web/passages.ts";
 
 describe("把正文按标记切开，一个字也不少", () => {
   const joined = (text: string, marks: Parameters<typeof toPieces>[1]) => toPieces(text, marks).map((p) => p.text).join("");
@@ -89,4 +89,48 @@ describe("引导里列哪些问题", () => {
       ["答过的", null, false],
     ]));
   test("只列这条枝上提的", () => expect(shown("a")).toEqual([["别的枝上的", 0, false]]));
+});
+
+describe("收拢页", () => {
+  const same = (text: string) => ({ kind: "same" as const, text });
+  const added = (text: string) => ({ kind: "added" as const, text });
+
+  test("没变的段落折起来，改动前后各留一段", () => {
+    const passages = [same("一"), same("二"), same("三"), added("新"), same("四"), same("五"), same("六"), same("七"), added("又新"), same("八")];
+    expect(foldSame(passages)).toEqual([
+      { kind: "fold", texts: ["一", "二"] },
+      ...[same("三"), added("新"), same("四")],
+      { kind: "fold", texts: ["五", "六"] },
+      ...[same("七"), added("又新"), same("八")],
+    ]);
+  });
+  test("只多出一段时不折，折起来也省不了地方", () => {
+    const passages = [same("一"), same("二"), added("新"), same("三"), same("四")];
+    expect(foldSame(passages)).toEqual(passages);
+  });
+  test("只改了章名，正文整个折起来", () => {
+    expect(foldSame([same("一"), same("二")])).toEqual([{ kind: "fold", texts: ["一", "二"] }]);
+    expect(foldSame([])).toEqual([]);
+  });
+
+  test("两条枝改过的章节对齐，按稿子里的顺序排，新加的跟在它前面那一章后面", () => {
+    const order = ["c1", "c2", "c3", "c4"];
+    expect(alignRows(["c3", "n1"], ["c1", "c3"], order)).toEqual(["c1", "c3", "n1"]);
+    expect(alignRows(["n1"], ["c1", "n2", "c4"], order)).toEqual(["c1", "n2", "c4", "n1"]);
+    expect(alignRows([], [], order)).toEqual([]);
+  });
+
+  test("同一个问题下面的枝条放在一起比，还在写的排在前面", () => {
+    const branch = (id: string, parentId: string, status: string) => ({ id, parentId, status }) as BranchView;
+    const all = [branch("a", "q1", "dead"), branch("b", "q1", "alive"), branch("c", "main", "seed"), branch("d", "q1", "adopted"), branch("e", "q1", "seed")];
+    expect(besides(all, "q1").map((b) => b.id)).toEqual(["b", "e", "d", "a"]);
+  });
+
+  test("枯枝折起来；上面还长着没决定的枝条，或正写在上面，就不折", () => {
+    const node = (id: string, parentId: string, status?: string) => ({ id, parentId, ...(status && { status }) }) as BranchView;
+    const all = [node("a", "main", "dead"), node("q", "a"), node("b", "q", "dead"), node("c", "main", "dead"), node("d", "c", "seed"), node("e", "main", "alive")];
+    const folded = (current: string) => ["a", "c", "e"].filter((id) => isWithered(all, id, current));
+    expect(folded("main")).toEqual(["a"]);
+    expect(folded("b")).toEqual([]);
+  });
 });

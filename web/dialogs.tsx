@@ -220,7 +220,7 @@ export function Archives({ archives, folder, busy, onRestore, onClose }: Archive
   return (
     <Dialog title="存档" onClose={onClose}>
       <p>
-        写的字随写随存，这里是可以回去的几个时刻。换枝条、调整章节、采用改法之前会自动存档，一直写时每 10 分钟也存一次。想马上存一份，按{" "}
+        写的字随写随存，这里是可以回去的几个时刻。换枝条、调整章节、采用枝条或改法之前会自动存档，一直写时每 10 分钟也存一次。想马上存一份，按{" "}
         {/Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl"}+S。
       </p>
       <p>恢复到以前的样子时，现在的也会留着。</p>
