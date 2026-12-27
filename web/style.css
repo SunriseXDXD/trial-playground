@@ -867,7 +867,7 @@ summary {
   font-size: 18px;
 }
 .mine {
-  padding: 0 4px;
+  padding: 0 8px;
   color: var(--ink-soft);
   font-size: 15px;
 }
