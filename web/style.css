@@ -1402,6 +1402,7 @@ summary {
 /* 窗口窄时，三块依次往下排 */
 @media (max-width: 960px) {
   .desk {
+    isolation: isolate;
     position: relative;
     inset: auto;
     display: grid;
@@ -1412,6 +1413,7 @@ summary {
   }
   .backdrop {
     position: fixed;
+    z-index: -1; /* 目录提到了前面，不压低会盖住它 */
   }
   .panel,
   .manuscript {

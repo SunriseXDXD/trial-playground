@@ -72,7 +72,7 @@ export function Tree({ branch, branches, chapters, onOpen, onExport }: TreeProps
           const start = chapters.find((c) => c.id === startChapterId)?.title;
           return (
             <li key={id}>
-              {row(id, title, `${start ? `从「${start}」分出去，` : ""}新增 ${written} 字，${timeOf(savedAt)}保存`)}
+              {row(id, title, `${start ? `从「${start}」分出去，` : ""}新增 ${written} 字，${timeOf(savedAt)} 保存`)}
               {under(id)}
             </li>
           );

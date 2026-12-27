@@ -47,7 +47,7 @@ function Resume({ book, onOpen }: { book: BookSummary; onOpen: () => void }) {
         <p>
           <strong>{book.id}</strong>
           <span>
-            {book.chapters} 章，{timeOf(book.savedAt)}保存
+            {book.chapters} 章，{timeOf(book.savedAt)} 保存
           </span>
         </p>
         <button type="button" className="button primary" onClick={onOpen}>
@@ -102,7 +102,7 @@ export function Welcome({ shelf, problem, onOpen, onNew, onBook }: Props) {
                 <button type="button" className="book" onClick={() => onBook(id)}>
                   <span>{id}</span>
                   <span>
-                    {chapters} 章，{timeOf(savedAt)}保存
+                    {chapters} 章，{timeOf(savedAt)} 保存
                   </span>
                 </button>
               </li>
