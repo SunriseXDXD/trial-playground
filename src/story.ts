@@ -112,6 +112,13 @@ export function toNames(answer: MergeAnswer, extracts: Map<string, Extract>): Na
 /** 稿子里用来指这个人的所有写法 */
 export const namesOf = (c: Character) => [...new Set([c.name, c.key, ...c.former, ...c.aliases])];
 
+/** 找出旧名字出现的每一处。others 是别人的名字和新名字，里面碰巧含有旧名字的不算 */
+export function findNames(text: string, old: string[], others: string[]): number[] {
+  const all = [...new Set([...old, ...others])].filter(Boolean).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(all.map((name) => name.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")).join("|"), "g");
+  return [...text.matchAll(pattern)].filter(([name]) => !others.includes(name)).map((match) => match.index);
+}
+
 /** 各章的整理结果合起来，再依次套上作者的修改。作者改过的，AI 怎么重新整理都不会盖掉 */
 export function composeStory(chapters: Chapter[], extracts: Map<string, Extract>, names: Names | null, corrections: Correction[]): Story {
   const characters: Character[] = [];
@@ -211,6 +218,20 @@ export function composeStory(chapters: Chapter[], extracts: Map<string, Extract>
       } else if (thread) Object.assign(thread, to, { mine: true, was: thread.was ?? was });
       else threads.push({ ...to, steps: [], mine: true, was });
     }
+  }
+
+  // 改了名的人，AI 写的梗概和处境里也换成新名字
+  for (const { key, name, former } of characters) {
+    const old = [key, ...former].filter((n) => n !== name);
+    if (old.length === 0) continue;
+    const others = [name, ...characters.filter((c) => c.key !== key).flatMap(namesOf)];
+    const rename = (text: string) =>
+      findNames(text, old, others).reduceRight((result, start) => {
+        const was = [...old].sort((a, b) => b.length - a.length).find((n) => text.startsWith(n, start))!;
+        return result.slice(0, start) + name + result.slice(start + was.length);
+      }, text);
+    for (const plot of plots) for (const field of ["happened", "changed"] as const) if (!plot.mine[field]) plot[field] = rename(plot[field]);
+    for (const { last } of characters) if (last) last.state = rename(last.state);
   }
   return { characters, plots, threads, removed, unread: plots.filter((p) => !p.read).map((p) => p.chapterId) };
 }

@@ -7,7 +7,7 @@ import { buildMergeRequest, buildReadRequest, buildReviseRequest } from "./ai/pr
 import { MAX_REVISE_CHAPTERS } from "./config.ts";
 import { UsageError } from "./errors.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
-import { candidateChapters, checkRevisions, Edit, findNames, reanchor, replaceIn } from "./revise.ts";
+import { candidateChapters, checkRevisions, Edit, reanchor, replaceIn } from "./revise.ts";
 import { MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
 import {
   addCorrection,
@@ -16,6 +16,7 @@ import {
   composeStory,
   Correction,
   describeChange,
+  findNames,
   Names,
   namesOf,
   type Story,
@@ -35,8 +36,10 @@ export type BookView = {
   chapters: Chapter[];
   story: Story;
   edits: Edit[];
-  /** 作者改了资料、稿子还没跟着看的。chapterIds 是下一次要查的几章，more 是之后还剩几章 */
-  pending: { changes: { id: string; text: string }[]; chapterIds: string[]; more: number };
+  /** 作者改了资料、稿子还没跟着看的。started：已经查过几章；chapterIds 是下一次要查的几章，more 是之后还剩几章 */
+  pending: { changes: { id: string; text: string }[]; started: boolean; chapterIds: string[]; more: number };
+  /** 有几章整理好了，但还没认出各章里的同一个人、同一条伏笔 */
+  unmerged: boolean;
   /** 这一次操作调用了几次 AI */
   calls: number;
 };
@@ -125,6 +128,15 @@ function refreshRenames(state: State): void {
       state.edits = [...state.edits.filter((e) => e.correctionId !== correction.id), ...renameEdits(correction, state)];
 }
 
+/** 出现了归并时没见过的名字或伏笔。只有一章时没有可归并的 */
+function needsMerge({ extracts, names }: Pick<State, "extracts" | "names">): boolean {
+  const known = new Set([...(names?.characters ?? []), ...(names?.threads ?? [])].flatMap((group) => group.also));
+  return (
+    extracts.size > 1 &&
+    [...extracts.values()].some(({ characters, threads }) => characters.some((c) => !known.has(c.name)) || threads.some((t) => !known.has(t.desc)))
+  );
+}
+
 /** 还有哪几章没查 */
 const remaining = (correction: Correction, { story, chapters }: State) =>
   correction.review === "pending" ? candidateChapters(correction, story, chapters).filter((id) => !correction.checked.includes(id)) : [];
@@ -203,9 +215,11 @@ export function openLibrary(root: string) {
       edits,
       pending: {
         changes: open.map(({ correction }) => ({ id: correction.id, text: describeChange(correction, story) })),
+        started: open.some(({ correction }) => correction.checked.length > 0),
         chapterIds: left.slice(0, MAX_REVISE_CHAPTERS),
         more: Math.max(left.length - MAX_REVISE_CHAPTERS, 0),
       },
+      unmerged: needsMerge(state),
       calls,
     };
   }
@@ -336,12 +350,9 @@ export function openLibrary(root: string) {
 
     /** 认出各章里指同一个人、同一条伏笔的不同说法。没有新的说法就不用问 AI */
     async merge(id: string, provider: Provider): Promise<BookView> {
-      const { book, extracts, names } = await exclusive(async () => load(id));
-      const known = new Set([...(names?.characters ?? []), ...(names?.threads ?? [])].flatMap((group) => group.also));
-      const fresh = [...extracts.values()].some(
-        ({ characters, threads }) => characters.some((c) => !known.has(c.name)) || threads.some((t) => !known.has(t.desc)),
-      );
-      if (extracts.size < 2 || !fresh) return exclusive(() => show(id));
+      const state = await exclusive(async () => load(id));
+      const { book, extracts, names } = state;
+      if (!needsMerge(state)) return exclusive(() => show(id));
       const { value, replies } = await complete(provider, buildMergeRequest(extracts, names), MergeAnswer);
       return exclusive(async () => {
         const merged = toNames(value, extracts);

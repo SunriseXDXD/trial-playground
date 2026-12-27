@@ -111,6 +111,13 @@ describe("作者的修改", () => {
     expect(story(log).removed).toHaveLength(1);
   });
 
+  test("改名之后，AI 写的梗概和处境也用新名字；作者自己写的不动", () => {
+    const own: Change = { op: "plot", chapterId: "c1", field: "changed", was: "有了秘密。", to: "林岚有了秘密。" };
+    const s = story(edit(own, { op: "name", who: "林岚", to: "林蓝" }));
+    expect(s.plots[0]).toMatchObject({ happened: "林蓝藏信。", changed: "林岚有了秘密。" });
+    expect(s.characters.find((c) => c.name === "林蓝")!.last!.state).toBe("林蓝在家");
+  });
+
   test("改名之后，这个人的资料和之后的修改都跟着走", () => {
     const log = edit(hand("左撇子", "右撇子"), { op: "name", who: "阿照", to: "阿昭" }, { op: "name", who: "阿照", to: "阿钊" });
     expect(log).toHaveLength(2);

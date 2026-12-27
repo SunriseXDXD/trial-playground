@@ -97,13 +97,6 @@ export function checkRevisions(items: Revision[], chapter: Chapter, offset: numb
   return edits;
 }
 
-/** 找出旧名字出现的每一处。others 是别人的名字和新名字，里面碰巧含有旧名字的不算 */
-export function findNames(text: string, old: string[], others: string[]): number[] {
-  const all = [...new Set([...old, ...others])].filter(Boolean).sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(all.map((name) => name.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")).join("|"), "g");
-  return [...text.matchAll(pattern)].filter(([name]) => !others.includes(name)).map((match) => match.index);
-}
-
 /**
  * 把一处改成 text，同一章其他几处跟着挪位置。edits 只能是同一章的。
  * 其他几处如果被整个盖掉，就作废；还没处理的，它们的来源记在 lost 里，要重新查。

@@ -119,6 +119,14 @@ describe("整理故事资料", () => {
     expect(received).toHaveLength(before);
   });
 
+  test("还没归并过时说一声，归并好了就不再提", async () => {
+    const { id } = await library.create("潮汐钟", chapters);
+    expect((await library.view(id)).unmerged).toBe(false); // 什么都没整理，谈不上归并
+    for (const chapter of chapters) await library.read(id, chapter.id, mockProvider());
+    expect((await library.view(id)).unmerged).toBe(true);
+    expect((await library.merge(id, mockProvider())).unmerged).toBe(false);
+  });
+
   test("归并没成功时，各章的结果照样能看", async () => {
     const { id } = await library.create("潮汐钟", chapters);
     const failing = counting(async (request) => {
@@ -143,6 +151,7 @@ describe("按资料改稿子", () => {
     expect(view.chapters).toEqual(chapters);
     expect(view.edits).toEqual([]);
     expect(view.pending.changes).toMatchObject([{ text: "阿照的惯用手从「左撇子」改成「右撇子」" }]);
+    expect(view.pending).toMatchObject({ started: false, more: 0 });
     expect(view.pending.chapterIds[0]).toBe("c1");
   });
 
