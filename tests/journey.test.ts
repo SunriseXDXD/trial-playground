@@ -9,13 +9,13 @@ import { fingerprint } from "../src/text.ts";
 
 test("从头走到尾：导入 → 找问题 → 答一句 → 推一把 → 开枝写 300 字 → 采用", async () => {
   const books = mkdtempSync(join(tmpdir(), "books-"));
-  const server = buildServer({ books, choose: () => ({ provider: mockProvider(), model: "演示数据" }) });
+  const server = buildServer({ books, config: join(books, "没有设置"), env: {}, choose: () => ({ provider: mockProvider(), model: "演示数据" }) });
   const call = async (url: string, payload?: object) => {
     const response = await server.inject({ method: payload ? "POST" : "GET", url: `/api/books${url}`, payload, headers: { host: "127.0.0.1:5210" } });
     expect(response.statusCode, response.body).toBe(200);
     return response.json();
   };
-  const ai = { service: {}, agreedTo: "本机（演示数据）" };
+  const ai = { agreedTo: "本机（演示数据）" };
   try {
     const chapters = await openFile("潮汐钟.txt", readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url)));
     const book = `/${encodeURIComponent((await call("", { name: "潮汐钟", chapters })).id)}`;

@@ -1,12 +1,13 @@
-import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
 import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Recording, Writing } from "../src/book.ts";
+import type { SettingsView, TestResult } from "../src/server/server.ts";
+import type { Purpose, ServiceId } from "../src/settings.ts";
 import type { Archive } from "../src/store.ts";
 import type { Change } from "../src/story.ts";
 import type { Chapter } from "../src/text.ts";
 import type { PushKind, Why } from "../src/tree.ts";
 
-/** 用哪家 AI，以及作者同意发到哪里 */
-export type Ai = { service: ServiceOptions; agreedTo: string };
+/** 作者同意发到哪里。用哪家、哪个模型，由设置决定 */
+export type Ai = { agreedTo: string };
 
 async function call<T>(path: string, body?: object): Promise<T> {
   const init = body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
@@ -18,10 +19,17 @@ async function call<T>(path: string, body?: object): Promise<T> {
   return reply as T;
 }
 
-export const listServices = () => call<{ services: ServiceInfo[] }>("/services");
 /** 只问清楚会发给谁，不发送稿子 */
-export const checkService = (service: ServiceOptions, purpose: Purpose) =>
-  call<{ destination: string; model: string }>("/services/check", { ...service, purpose });
+export const checkService = (purpose: Purpose) => call<{ destination: string; model: string }>("/services/check", { purpose });
+
+export const viewSettings = () => call<SettingsView>("/settings");
+export const changeSettings = (change: Partial<Pick<SettingsView, "service" | "custom" | "models" | "editor">>) => call<SettingsView>("/settings", change);
+/** 存一个密钥。null 是删掉 */
+export const saveKey = (service: ServiceId, key: string | null) => call<SettingsView>("/settings/key", { service, key });
+export const testConnection = () => call<TestResult>("/settings/test", {});
+export type Moved = { before: string; brought: number; settings: SettingsView };
+export const moveBooks = (folder: string, bring: boolean) => call<Moved>("/settings/books", { folder, bring });
+export const USAGE_URL = "/api/settings/log";
 
 export const listBooks = () => call<{ folder: string; books: BookSummary[] }>("/books");
 export const createBook = (name: string, chapters: Chapter[], mode?: OpenMode) =>

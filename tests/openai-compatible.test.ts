@@ -3,7 +3,7 @@ import { openaiCompatibleProvider } from "../src/ai/openai-compatible.ts";
 import { GapQuestions } from "../src/schema.ts";
 
 const request = { task: "gaps", system: "系统提示", user: "稿子", schema: GapQuestions, example: { items: [{ question: "例子？" }] } };
-const settings = { label: "DeepSeek", baseURL: "https://api.deepseek.com", apiKey: "test-key", keyName: "DEEPSEEK_API_KEY", model: "deepseek-v4-pro" };
+const settings = { label: "DeepSeek", baseURL: "https://api.deepseek.com", apiKey: "test-key", keyPlace: "环境变量 DEEPSEEK_API_KEY", model: "deepseek-v4-pro" };
 
 /** 不联网：用真实的 SDK，只把最底层的网络请求换成写好的回应 */
 function replying(respond: () => Response) {
@@ -31,7 +31,7 @@ function streamed(deltas: object[], finish = "stop") {
   return () => new Response(body, { headers: { "content-type": "text/event-stream" } });
 }
 
-const failing = (status: number) => () => Response.json({ error: { message: "原始报错", type: "x" } }, { status });
+const failing = (status: number) => () => Response.json({ error: { message: "原始报错 test-key", type: "x" } }, { status });
 
 describe("兼容 OpenAI 接口的服务商", () => {
   test("拼好分段收到的文字，思考过程不混进回答", async () => {

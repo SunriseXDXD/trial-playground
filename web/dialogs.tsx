@@ -1,18 +1,17 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { ServiceOptions } from "../src/ai/services.ts";
+import type { SettingsView } from "../src/server/server.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars, joinChapters } from "../src/text.ts";
 import { checkService } from "./api.ts";
-import { isIncomplete } from "./ServicePicker.tsx";
 
 /** 弹出来的一块 */
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, className = "", onClose, children }: { title: string; className?: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     dialog.current!.showModal();
   }, []);
   return (
-    <dialog ref={dialog} className="glass dialog" aria-labelledby="dialog-title" onCancel={onClose}>
+    <dialog ref={dialog} className={`glass dialog ${className}`} aria-labelledby="dialog-title" onCancel={onClose}>
       <h2 id="dialog-title">{title}</h2>
       {children}
     </dialog>
@@ -48,7 +47,8 @@ type FirstReadProps = {
   bookName: string;
   chapters: number;
   chars: number;
-  choice: ServiceOptions;
+  /** 设置一变，就要重新问清楚会发给谁 */
+  settings: SettingsView | null;
   /** 选服务商的那一组控件 */
   picker: ReactNode;
   onAgree: (destination: string) => void;
@@ -56,25 +56,21 @@ type FirstReadProps = {
 };
 
 /** 第一次打开一份稿子：说明会整理什么、发给谁、调用几次，同意后马上开始 */
-export function FirstRead({ bookName, chapters, chars, choice, picker, onAgree, onRefuse }: FirstReadProps) {
+export function FirstRead({ bookName, chapters, chars, settings, picker, onAgree, onRefuse }: FirstReadProps) {
   const [target, setTarget] = useState<Destination | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     setTarget(null);
     setProblem("");
-    if (isIncomplete(choice)) return;
     let current = true;
-    const timer = setTimeout(() => {
-      checkService(choice, "read").then(
-        (found) => current && setTarget(found),
-        (error: Error) => current && setProblem(error.message),
-      );
-    }, 250);
+    checkService("read").then(
+      (found) => current && setTarget(found),
+      (error: Error) => current && setProblem(error.message),
+    );
     return () => {
       current = false;
-      clearTimeout(timer);
     };
-  }, [choice]);
+  }, [settings]);
 
   return (
     <Dialog title="整理一份故事资料？" onClose={onRefuse}>

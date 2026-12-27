@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { ServiceInfo } from "../src/ai/services.ts";
 import type { BookSummary, BookView, OpenMode } from "../src/book.ts";
 import { bookName, openFile, openManuscript } from "../src/manuscript.ts";
+import type { SettingsView } from "../src/server/server.ts";
 import type { Chapter } from "../src/text.ts";
 import * as api from "./api.ts";
 import { Desk } from "./Desk.tsx";
 import { Conflict, Preview } from "./dialogs.tsx";
+import { Settings } from "./Settings.tsx";
 import { useStored } from "./stored.ts";
 import { Welcome } from "./Welcome.tsx";
 
@@ -20,7 +21,9 @@ export function App() {
   const [theme, setTheme] = useStored(localStorage, "theme", "night");
   const [view, setView] = useState<BookView | null>(null);
   const [first, setFirst] = useState(false);
-  const [services, setServices] = useState<ServiceInfo[]>([]);
+  const [settings, setSettings] = useState<SettingsView | null>(null);
+  /** 设置页开着 */
+  const [configuring, setConfiguring] = useState(false);
   const [shelf, setShelf] = useState<{ folder: string; books: BookSummary[] } | null>(null);
   const [preview, setPreview] = useState<Incoming | null>(null);
   const [conflict, setConflict] = useState<(Incoming & { id: string }) | null>(null);
@@ -55,7 +58,13 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   useEffect(() => {
-    attempt(async () => setServices((await api.listServices()).services));
+    if (!settings) return;
+    const { style } = document.documentElement;
+    style.setProperty("--own-size", `${settings.editor.size}px`);
+    style.setProperty("--own-leading", String(settings.editor.leading));
+  }, [settings?.editor.size, settings?.editor.leading]);
+  useEffect(() => {
+    attempt(async () => setSettings(await api.viewSettings()));
     if (bookId === null) showShelf();
     // 刷新页面：回到刚才那本，不重复问要不要整理
     else
@@ -90,6 +99,21 @@ export function App() {
       await enter(id);
     });
 
+  /** 打开设置。刚才没读出来的话，再读一次 */
+  const configure = () =>
+    attempt(async () => {
+      if (!settings) setSettings(await api.viewSettings());
+      setConfiguring(true);
+    });
+  /** 换书的位置：先存好打开着的书，换完回到书架 */
+  const move = async (folder: string, bring: boolean) => {
+    await finish.current();
+    const moved = await api.moveBooks(folder, bring);
+    setSettings(moved.settings);
+    await showShelf();
+    return moved;
+  };
+
   // 整个页面都能接住拖进来的文件；不拦的话，浏览器会离开这个页面去显示那个文件
   useEffect(() => {
     const over = (event: DragEvent) => event.preventDefault();
@@ -111,18 +135,23 @@ export function App() {
       {view ? (
         <Desk
           key={view.id}
-          {...{ view, first, services, theme, problem, finish }}
+          {...{ view, first, settings, theme, problem, finish }}
           // 几件事同时进行时，只留最新的那份；已经换了一本书就不理会
           onView={(next) => setView((old) => (old?.id === next.id && old.version < next.version ? next : old))}
           onProblem={setProblem}
           onFirstDone={() => setFirst(false)}
           onTheme={() => setTheme(theme === "night" ? "day" : "night")}
           onLeave={showShelf}
+          onConfigure={configure}
+          onSettings={setSettings}
         />
       ) : (
         bookId === null && (
-          <Welcome shelf={shelf} problem={problem} onOpen={open} onNew={start} onBook={(id) => attempt(() => enter(id))} />
+          <Welcome shelf={shelf} problem={problem} onOpen={open} onNew={start} onBook={(id) => attempt(() => enter(id))} onConfigure={configure} />
         )
+      )}
+      {configuring && settings && (
+        <Settings settings={settings} onSettings={setSettings} onMove={move} onClose={() => setConfiguring(false)} />
       )}
       {preview && (
         <Preview

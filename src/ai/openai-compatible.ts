@@ -7,20 +7,21 @@ export type CompatibleSettings = {
   label: string;
   baseURL: string;
   apiKey: string;
-  /** 密钥放在哪个环境变量里，报错时用来提示 */
-  keyName: string;
+  /** 密钥填在哪里，报错时用来提示 */
+  keyPlace: string;
   model: string;
 } & Pick<ConstructorParameters<typeof OpenAI>[0] & object, "fetch" | "maxRetries">;
 
-function explain(error: unknown, { label, keyName, model }: CompatibleSettings): AiError {
+function explain(error: unknown, { label, apiKey, keyPlace, model }: CompatibleSettings): AiError {
   const as = (message: string) => new AiError(message, { cause: error });
   if (error instanceof OpenAI.APIConnectionError) return as(`连不上${label}，请检查网络和地址`);
   if (!(error instanceof OpenAI.APIError)) throw error;
-  if (error.status === 401) return as(`${label}不认这个密钥，请检查环境变量 ${keyName}`);
+  if (error.status === 401) return as(`${label}不认这个密钥，请检查${keyPlace}`);
   if (error.status === 402) return as(`${label}的账户余额不足`);
   if (error.status === 404) return as(`${label}没有「${model}」这个模型，或者地址不对`);
   if (error.status === 429) return as(`${label}说调用太频繁或额度用完了，稍等一会儿再试`);
-  return as(`${label}返回错误 ${error.status ?? ""}：${error.message}`);
+  // 有的服务商会把收到的密钥原样写在报错里
+  return as(`${label}返回错误 ${error.status ?? ""}：${error.message.replaceAll(apiKey, "（密钥）")}`);
 }
 
 /** 这类接口只保证返回 JSON，不保证符合格式，所以在提示词里写明格式并给出例子 */

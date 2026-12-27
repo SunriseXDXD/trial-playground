@@ -24,6 +24,9 @@
   --author: "Noto Serif SC Variable", "Songti SC", SimSun, serif;
   --tool: "LXGW WenKai", "Kaiti SC", KaiTi, serif;
   --gap: 16px;
+  /* 作者在设置里选的 */
+  --own-size: 19px;
+  --own-leading: 2;
 }
 
 :root[data-theme="day"] {
@@ -615,7 +618,7 @@ textarea {
   max-width: 35em;
   margin: 0 auto;
   padding: calc(12vh + var(--aim)) 0 40vh;
-  font: 400 19px/2 var(--author);
+  font: 400 var(--own-size) / var(--own-leading) var(--author);
 }
 .manuscript textarea {
   display: block;
@@ -634,7 +637,7 @@ textarea {
 }
 .manuscript .title {
   margin-bottom: 0.9em;
-  font: 700 32px/1.4 var(--author);
+  font: 700 calc(1em * 32 / 19) / 1.4 var(--author);
   field-sizing: content;
 }
 /* 两层叠在一起：下面一层画标记，上面一层写字。字体和换行必须完全一样，标记才对得准 */
@@ -1750,6 +1753,67 @@ summary {
 }
 .dialog h2 {
   font-size: 23px;
+}
+/* 设置：左边是名字，右边是能改的 */
+.settings {
+  max-width: min(800px, calc(100vw - 40px));
+  width: 100%;
+}
+.settings > section {
+  display: grid;
+  grid-template-columns: 8em minmax(0, 1fr);
+  gap: 12px 24px;
+  padding: 18px 0;
+  border-top: 1px solid color-mix(in oklab, var(--ink-soft), transparent 78%);
+}
+.settings > section > div {
+  display: grid;
+  gap: 14px;
+}
+.settings h3 {
+  font-size: 18px;
+}
+.ranges {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+}
+.field input[type="range"] {
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--action);
+}
+.specimen {
+  font: 400 var(--own-size) / var(--own-leading) var(--author);
+}
+.path {
+  font-weight: 600;
+}
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.check input {
+  flex: none;
+  accent-color: var(--action);
+}
+.picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+}
+.picker .quiet {
+  height: 42px;
+}
+@media (max-width: 640px) {
+  .settings > section {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .choices {
   display: grid;

@@ -10,6 +10,7 @@ type Props = {
   /** 新写一本，或者把粘贴的文字当作稿子 */
   onNew: (name: string, text: string) => void;
   onBook: (id: string) => void;
+  onConfigure: () => void;
 };
 
 /** 上次写到的那一句，用作者自己的话开场。放大镜停在句尾，也就是该接着写的地方 */
@@ -59,7 +60,7 @@ function Resume({ book, onOpen }: { book: BookSummary; onOpen: () => void }) {
 }
 
 /** 还没打开哪一本书 */
-export function Welcome({ shelf, problem, onOpen, onNew, onBook }: Props) {
+export function Welcome({ shelf, problem, onOpen, onNew, onBook, onConfigure }: Props) {
   const [dialog, setDialog] = useState<"write" | "paste" | null>(null);
   const [latest, ...others] = shelf?.books ?? [];
 
@@ -128,6 +129,9 @@ export function Welcome({ shelf, problem, onOpen, onNew, onBook }: Props) {
           </label>
           <button type="button" className="button" onClick={() => setDialog("paste")}>
             粘贴稿子
+          </button>
+          <button type="button" className="button" onClick={onConfigure}>
+            设置
           </button>
         </div>
         {problem ? (

@@ -22,6 +22,7 @@ type Props = {
   onReadings: () => void;
   onTheme: () => void;
   onLeave: () => void;
+  onConfigure: () => void;
 };
 
 /** 左边的章节列表 */
@@ -115,6 +116,9 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
         </button>
         <button type="button" className="quiet" onClick={on.onTheme}>
           {theme === "night" ? "日间" : "夜间"}
+        </button>
+        <button type="button" className="quiet" onClick={on.onConfigure}>
+          设置
         </button>
       </footer>
       {removing && (

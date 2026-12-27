@@ -1,5 +1,5 @@
 import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
-import type { Purpose } from "../src/ai/services.ts";
+import type { Purpose } from "../src/settings.ts";
 import type { Choice, Step } from "../src/adopt.ts";
 import type { Adopting, BookView, Comparison } from "../src/book.ts";
 import { IMPACT_NAMES, MAIN } from "../src/config.ts";

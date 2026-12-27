@@ -4,23 +4,23 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AiError } from "../src/ai/complete.ts";
 import { mockProvider } from "../src/ai/mock.ts";
-import { chooseService } from "../src/ai/services.ts";
 import { openFile, openManuscript } from "../src/manuscript.ts";
 import { buildServer as build } from "../src/server/server.ts";
 import { fingerprint } from "../src/text.ts";
 
-// 书存在临时文件夹里，不碰作者自己的
+// 书和设置都存在临时文件夹里，不碰作者自己的
 let books: string;
-beforeEach(() => (books = mkdtempSync(join(tmpdir(), "books-"))));
-afterEach(() => rmSync(books, { recursive: true, force: true }));
+let config: string;
+beforeEach(() => ([books, config] = [mkdtempSync(join(tmpdir(), "books-")), mkdtempSync(join(tmpdir(), "config-"))]));
+afterEach(() => [books, `${books}-新的`, config].forEach((path) => rmSync(path, { recursive: true, force: true })));
 type Settings = NonNullable<Parameters<typeof build>[0]>;
 const mock: Settings["choose"] = () => ({ provider: mockProvider(), model: "演示数据" });
 /** 默认不联网，回答取自 fixtures */
-const buildServer = (settings: Omit<Settings, "books"> = { choose: mock }) => build({ books, ...settings });
+const buildServer = (settings: Omit<Settings, "books" | "config"> = { choose: mock }) => build({ books, config, env: {}, ...settings });
 
 const fixture = new URL("../fixtures/潮汐钟.txt", import.meta.url);
 const chapters = openManuscript("潮汐钟.txt", readFileSync(fixture));
-const demo = { branch: "main", chapterId: "c3", service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
+const demo = { branch: "main", chapterId: "c3", agreedTo: "本机（演示数据）" };
 const real = { ...demo, agreedTo: "某家（api.example.com）" };
 
 const get = (server: ReturnType<typeof build>, url: string) => server.inject({ url, headers: { host: "127.0.0.1:5210" } });
@@ -74,29 +74,9 @@ describe("本机服务", () => {
 
   test("发送之前可以先问清楚会发给谁，这一步不发送稿子", async () => {
     const { server, sent } = spying();
-    const response = await post(server, "/api/services/check", { service: "deepseek" });
+    const response = await post(server, "/api/services/check", { purpose: "read" });
     expect(response.json()).toEqual({ destination: "某家（api.example.com）", model: "某模型" });
     expect(sent()).toBe(0);
-  });
-
-  test("没有假装读过稿子的服务商可选", async () => {
-    const server = buildServer({ choose: (options) => chooseService(options, {}) });
-    expect((await post(server, "/api/services/check", { service: "demo" })).statusCode).toBe(400);
-  });
-
-  test("没有密钥时说明要设置什么", async () => {
-    const server = buildServer({ choose: (options) => chooseService(options, {}) });
-    const response = await post(server, "/api/services/check", { service: "deepseek" });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().message).toContain("DEEPSEEK_API_KEY");
-  });
-
-  test("列出服务商，只说有没有密钥，不带出密钥", async () => {
-    const server = buildServer({ env: { DEEPSEEK_API_KEY: "sk-secret" } });
-    const response = await server.inject({ url: "/api/services", headers: { host: "localhost:5210" } });
-    expect(response.body).not.toContain("sk-secret");
-    const ready = Object.fromEntries(response.json().services.map((s: any) => [s.id, s.ready]));
-    expect(ready).toMatchObject({ claude: true, deepseek: true, qwen: false });
   });
 
   test("AI 出错时说明原因，不显示程序内部的报错", async () => {
@@ -142,8 +122,8 @@ describe("本机服务", () => {
   });
 });
 
-const demoAi = { service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
-const realAi = { service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
+const demoAi = { agreedTo: "本机（演示数据）" };
+const realAi = { agreedTo: "某家（api.example.com）" };
 
 describe("引导循环", () => {
   const PUSH = `${QUESTIONS}/push`;
@@ -178,8 +158,8 @@ describe("引导循环", () => {
     expect(compared.json()).toMatchObject({ into: "main", steps: [{ id: "c1", how: "change" }], impact: { chapterIds: ["c2", "c3"] } });
     const { stamp } = compared.json();
 
-    const { agreedTo, service } = real;
-    const impact = { branch, chapterId: "c2", stamp, service };
+    const { agreedTo } = real;
+    const impact = { branch, chapterId: "c2", stamp };
     expect((await post(server, `${bookPath}/branches/impact`, { ...impact, agreedTo: "" })).statusCode).toBe(409);
     expect(sent()).toBe(0);
     const checked = await post(server, `${bookPath}/branches/impact`, { ...impact, agreedTo });
@@ -263,13 +243,6 @@ describe("书和故事资料", () => {
     expect(sent()).toBe(1);
   });
 
-  test("逐章整理用便宜的模型，找问题用最好的", async () => {
-    const server = buildServer({ env: { ANTHROPIC_API_KEY: "x" } });
-    const model = async (purpose?: string) => (await post(server, "/api/services/check", { service: "claude", purpose })).json().model;
-    expect(await model("read")).toBe("claude-haiku-5-5");
-    expect(await model("check")).toBe("claude-sonnet-5-6");
-    expect(await model()).toBe("claude-opus-5-6");
-  });
 
   test("章节编号不能用来写到别的地方", async () => {
     const bad = [{ id: "../../../外面", title: "一", text: "字" }];

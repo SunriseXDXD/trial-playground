@@ -1,56 +1,36 @@
-import type { ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
+import type { ServiceInfo } from "../src/ai/services.ts";
+import type { SettingsView } from "../src/server/server.ts";
+import type { ServiceId } from "../src/settings.ts";
 
-const CUSTOM = "custom";
+type SelectProps = { settings: SettingsView; disabled?: boolean; onChoose: (service: ServiceId) => void };
 
-type Props = {
-  services: ServiceInfo[];
-  choice: ServiceOptions;
-  disabled?: boolean;
-  onChoose: (choice: ServiceOptions) => void;
-};
-
-/** 地址和模型名称还没填完 */
-export const isIncomplete = (choice: ServiceOptions) => !choice.service && !(choice.baseURL?.trim() && choice.model?.trim());
+const lacking = ({ id, ready }: ServiceInfo, { custom }: SettingsView) => (ready ? "" : id === "custom" && custom.baseURL === "" ? "（还没有填）" : "（还没有密钥）");
 
 /** 选哪家 AI 来读稿子 */
-export function ServicePicker({ services, choice, disabled, onChoose }: Props) {
-  const selected = choice.service ?? CUSTOM;
+export function ServiceSelect({ settings, disabled, onChoose }: SelectProps) {
   return (
-    <>
-      <label className="field">
-        <span>交给谁读</span>
-        <select
-          value={selected}
-          disabled={disabled}
-          onChange={({ target }) => onChoose(target.value === CUSTOM ? { baseURL: "", model: "" } : { service: target.value })}
-        >
-          {services.map(({ id, label, ready }) => (
-            <option key={id} value={id}>
-              {label}
-              {ready ? "" : "（还没有密钥）"}
-            </option>
-          ))}
-          <option value={CUSTOM}>其他服务商或本机模型</option>
-        </select>
-      </label>
-      {selected === CUSTOM && (
-        <>
-          <label className="field">
-            <span>地址</span>
-            <input
-              type="url"
-              placeholder="https://api.moonshot.cn/v1"
-              value={choice.baseURL ?? ""}
-              onChange={({ target }) => onChoose({ ...choice, baseURL: target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>模型名称</span>
-            <input value={choice.model ?? ""} onChange={({ target }) => onChoose({ ...choice, model: target.value })} />
-          </label>
-          <p className="hint">名称以服务商的文档为准。密钥放在环境变量 AI_API_KEY 里，本机模型不需要。</p>
-        </>
-      )}
-    </>
+    <label className="field">
+      <span>交给谁读</span>
+      <select value={settings.service} disabled={disabled} onChange={({ target }) => onChoose(target.value as ServiceId)}>
+        {settings.services.map((info) => (
+          <option key={info.id} value={info.id}>
+            {info.label}
+            {lacking(info, settings)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** 用在右边一栏和弹窗里：选一家，缺什么就去设置里填 */
+export function ServicePicker({ onSettings, ...props }: SelectProps & { onSettings: () => void }) {
+  return (
+    <div className="picker">
+      <ServiceSelect {...props} />
+      <button type="button" className="quiet" onClick={onSettings}>
+        设置
+      </button>
+    </div>
   );
 }

@@ -1,9 +1,10 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
 import type { Arrangement, BookView } from "../src/book.ts";
 import { MAIN, MAX_SEEDS } from "../src/config.ts";
 import { fitChapters, type Known } from "../src/manuscript.ts";
 import type { LocatedQuote } from "../src/quotes.ts";
+import type { SettingsView } from "../src/server/server.ts";
+import type { Purpose } from "../src/settings.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars } from "../src/text.ts";
 import type { PushKind, Question, Reading } from "../src/tree.ts";
@@ -17,7 +18,7 @@ import { Manuscript } from "./Manuscript.tsx";
 import { place, toAsked } from "./passages.ts";
 import { MakeCard, Readers, ReadingList, Record } from "./Reading.tsx";
 import { createSaver } from "./saver.ts";
-import { isIncomplete, ServicePicker } from "./ServicePicker.tsx";
+import { ServicePicker } from "./ServicePicker.tsx";
 import { Shelf } from "./Shelf.tsx";
 import { StoryPanel } from "./Story.tsx";
 import { useStored } from "./stored.ts";
@@ -40,7 +41,8 @@ type Props = {
   view: BookView;
   /** 刚导入的稿子 */
   first: boolean;
-  services: ServiceInfo[];
+  /** 还没读出来，或者读不出来时为空，照样能写 */
+  settings: SettingsView | null;
   theme: string;
   problem: string;
   /** 离开这本书之前，外面会先等它做完 */
@@ -50,6 +52,9 @@ type Props = {
   onFirstDone: () => void;
   onTheme: () => void;
   onLeave: () => void;
+  /** 打开设置 */
+  onConfigure: () => void;
+  onSettings: (settings: SettingsView) => void;
 };
 
 const TABS = ["引导", "故事资料"] as const;
@@ -84,7 +89,7 @@ function backdropOf(title: string, bookName: string): string {
 }
 
 /** 打开着的一本书 */
-export function Desk({ view, first, services, theme, problem, finish, onProblem, onView, onFirstDone, onTheme, onLeave }: Props) {
+export function Desk({ view, first, settings, theme, problem, finish, onProblem, onView, onFirstDone, onTheme, onLeave, onConfigure, onSettings }: Props) {
   const { id, chapters } = view;
   const last = chapters.at(-1)!.id;
   const [work, setWork] = useStored<Work>(sessionStorage, `work:${id}`, {
@@ -93,7 +98,6 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
     drafts: {},
     calls: 0,
   });
-  const [choice, setChoice] = useStored<ServiceOptions>(sessionStorage, "service", { service: "claude" });
   const [tab, setTab] = useStored<(typeof TABS)[number]>(localStorage, "tab", "故事资料");
   const [open, setOpen] = useStored(localStorage, "guide", true);
   const [guideStatus, setGuideStatus] = useState(IDLE);
@@ -238,10 +242,9 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   /** 要把稿子发出去之前：问清楚会发给谁，没同意过就先征得同意 */
   const withConsent = async (purpose: Purpose, scope: string, calls: string, report: (status: Status) => void, run: (ai: api.Ai) => Promise<void>) => {
     report(IDLE);
-    if (isIncomplete(choice)) return report({ kind: "problem", text: "请先填好地址和模型名称。" });
     try {
-      const target = await api.checkService(choice, purpose);
-      const ai = { service: choice, agreedTo: target.destination };
+      const target = await api.checkService(purpose);
+      const ai = { agreedTo: target.destination };
       if (agreed.has(target.destination)) return await run(ai);
       setAsking({
         ...target,
@@ -416,7 +419,18 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const download = (branch: string, format: "docx" | "txt") =>
     saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch, format), download: "" }).click(), tell);
 
-  const picker = <ServicePicker services={services} choice={choice} disabled={busy} onChoose={setChoice} />;
+  const picker = settings && (
+    <ServicePicker
+      settings={settings}
+      disabled={busy}
+      onSettings={onConfigure}
+      onChoose={(service) => {
+        // 还没填过地址的，先去填
+        if (service === "custom" && settings.custom.baseURL === "") onConfigure();
+        api.changeSettings({ service }).then(onSettings, tell);
+      }}
+    />
+  );
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
   const glyphs = backdropOf(current.title, id);
   const onBranch = view.branches.find((b) => b.id === view.branch);
@@ -437,14 +451,14 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
         </div>
 
         <Manuscript
-            {...{ marks, landing, locked, box }}
-            hidden={page !== "text"}
-            branch={view.branch}
-            chapter={current}
-            focus={focused}
-            draftOf={saver.draft}
-            onWrite={write}
-          />
+          {...{ marks, landing, locked, box }}
+          hidden={page !== "text"}
+          branch={view.branch}
+          chapter={current}
+          focus={focused}
+          draftOf={saver.draft}
+          onWrite={write}
+        />
         {page === "tree" && (
           <Tree
             chapters={chapters}
@@ -492,7 +506,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
 
         {page !== "converge" && (
           <Shelf
-            {...{ chapters, questions, theme, onTheme, onLeave }}
+            {...{ chapters, questions, theme, onTheme, onLeave, onConfigure }}
             bookName={id}
             currentId={page === "text" ? current.id : null}
             onTurn={turnTo}
@@ -630,14 +644,14 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
             bookName={id}
             chapters={chapters.length}
             chars={total}
-            choice={choice}
+            settings={settings}
             picker={picker}
             onAgree={(destination) => {
               agreed.add(destination);
               onFirstDone();
               setTab("故事资料");
               setOpen(true);
-              read(view.story.unread, { service: choice, agreedTo: destination });
+              read(view.story.unread, { agreedTo: destination });
             }}
             onRefuse={onFirstDone}
           />

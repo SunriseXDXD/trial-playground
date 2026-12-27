@@ -5,10 +5,12 @@ import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyReply } from "fastify";
 import { z } from "zod";
 import { AiError, type Provider } from "../ai/complete.ts";
-import { chooseService, listServices, type Purpose, type ServiceOptions } from "../ai/services.ts";
+import { ping } from "../ai/ping.ts";
+import { chooseService, hostOf, listServices, parseAddress, type ServiceInfo } from "../ai/services.ts";
 import { openLibrary } from "../book.ts";
 import { NotYetError, UsageError } from "../errors.ts";
 import { formatDropped } from "../probe/probe.ts";
+import { configFolder, openSettings, Purpose, ServiceId, type Settings, SettingsChange } from "../settings.ts";
 import { Change } from "../story.ts";
 import { Basis, PushKind, Reading } from "../tree.ts";
 
@@ -18,11 +20,6 @@ const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
 /** 作者还没同意发给这一家 */
 class NotAgreed extends Error {}
 
-const ServiceChoice = z.object({
-  service: z.string().optional(),
-  model: z.string().trim().min(1).optional(),
-  baseURL: z.string().trim().min(1).optional(),
-});
 // 编号会用作文件名，标题占一行，所以都限定写法
 const ChapterBody = z.object({ id: z.string().regex(/^c\d+$/), title: z.string().regex(/^.*$/), text: z.string() });
 const Chapters = z.array(ChapterBody).min(1);
@@ -48,11 +45,8 @@ const Adopt = Decide.extend({
     z.discriminatedUnion("use", [z.object({ use: z.literal("parent") }), z.object({ use: z.literal("branch") }), z.object({ use: z.literal("own"), text: z.string() })]),
   ),
 });
-const WithAi = z.object({
-  service: ServiceChoice,
-  /** 作者同意把稿子发到哪里。和实际要发的地方不一样，就不发送 */
-  agreedTo: z.string(),
-});
+/** 作者同意把稿子发到哪里。和现在的设置不一样，就不发送 */
+const WithAi = z.object({ agreedTo: z.string() });
 const Ask = WithAi.extend({ branch: z.string(), chapterId: z.string() });
 const Own = OnBranch.extend({ chapterId: z.string(), question: z.string() });
 const OnQuestion = z.object({ questionId: z.string() });
@@ -73,23 +67,52 @@ const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingm
 const download = (reply: FastifyReply, name: string, type: string, content: string | Buffer) =>
   reply.type(type).header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(content);
 
-type Choose = (options: ServiceOptions, purpose: Purpose) => { provider: Provider; model: string };
-type Settings = { env?: NodeJS.ProcessEnv; choose?: Choose; books?: string };
+/** 设置页看到的样子。没有密钥，只说每家有没有 */
+export type SettingsView = Pick<Settings, "service" | "custom" | "editor"> & {
+  /** 作者改过的模型 */
+  models: Settings["models"];
+  services: ServiceInfo[];
+  /** 书放在哪里。fixed：由环境变量指定，设置里改不了 */
+  books: { folder: string; fixed: boolean };
+};
+/** 测试连接的结果，每个用到的模型一条。problem 为空就是能用 */
+export type TestResult = { destination: string; results: { model: string; problem: string | null }[] };
+
+type Options = {
+  env?: NodeJS.ProcessEnv;
+  /** 按要做的事选服务商和模型。默认照设置来 */
+  choose?: (purpose: Purpose) => { provider: Provider; model: string };
+  /** 设置和密钥放在哪个文件夹 */
+  config?: string;
+  /** 书放在哪个文件夹。默认照环境变量和设置来 */
+  books?: string;
+};
 
 /** 书默认放在用户文件夹下的“试错娱乐场”里。不放“文档”，那里常会自动同步到网盘 */
-const defaultBooks = (env: NodeJS.ProcessEnv) => env.TRIAL_PLAYGROUND_BOOKS || join(homedir(), "试错娱乐场");
+const DEFAULT_BOOKS = join(homedir(), "试错娱乐场");
 
 /** 只给这台电脑上的页面用的服务。不写日志。 */
-export function buildServer({
-  env = process.env,
-  choose = (options, purpose) => chooseService(options, env, purpose),
-  books = defaultBooks(env),
-}: Settings = {}) {
+export function buildServer({ env = process.env, config = configFolder(env), books, ...options }: Options = {}) {
   const server = Fastify({ bodyLimit: 20 * 1024 * 1024 });
-  const library = openLibrary(books);
+  const settings = openSettings(config);
+  const bySettings = (purpose: Purpose) => {
+    const { service, custom, models } = settings.read();
+    if (service === "custom" && custom.baseURL === "") throw new UsageError("还没有填服务商的地址和模型名称。请在「设置」里填好。");
+    const chosen = service === "custom" ? custom : { service, model: models[service]?.[purpose] || undefined };
+    return chooseService(chosen, env, purpose, settings.keys());
+  };
+  const { choose = bySettings } = options;
+  const fixed = env.TRIAL_PLAYGROUND_BOOKS;
+  const chosen = settings.read().books;
+  const library = openLibrary(books ?? (fixed || chosen || DEFAULT_BOOKS), { settled: !books && !fixed && chosen !== null });
+  const present = (): SettingsView => {
+    const { service, custom, models, editor } = settings.read();
+    const services = listServices(env, settings.keys(), custom.baseURL);
+    return { service, custom, models, editor, services, books: { folder: library.root, fixed: !!fixed } };
+  };
   /** 作者同意过，才拿得到能发送稿子的服务商 */
-  const agreed = ({ service, agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
-    const { provider } = choose(service, purpose);
+  const agreed = ({ agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
+    const { provider } = choose(purpose);
     if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}，还没有得到你的同意，什么都没有发送。`);
     return provider;
   };
@@ -120,13 +143,53 @@ export function buildServer({
     return reply.code(500).send({ message: "工具内部出错了，稿子没有受影响。详细原因在命令窗口里。" });
   });
 
-  server.get("/api/services", async () => ({ services: listServices(env) }));
-
-  server.post("/api/services/check", async (request) => {
-    const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "check", "read"]).optional() }).parse(request.body);
-    const { provider, model } = choose(choice, purpose ?? "think");
+  // 只问清楚会发给谁，不发送
+  server.post("/api/services/check", async ({ body }) => {
+    const { provider, model } = choose(z.object({ purpose: Purpose }).parse(body).purpose);
     return { destination: provider.destination, model };
   });
+
+  server.get("/api/settings", async () => present());
+  server.post("/api/settings", async ({ body }) => {
+    const change = SettingsChange.parse(body);
+    if (change.custom) {
+      parseAddress(change.custom.baseURL);
+      if (change.custom.model === "") throw new UsageError("还要写明模型名称，名称以服务商的文档为准。");
+    }
+    settings.change(change);
+    return present();
+  });
+  server.post("/api/settings/key", async ({ body }) => {
+    const { service, key } = z.object({ service: ServiceId, key: z.string().nullable() }).parse(body);
+    settings.saveKey(service, key, key === null ? "" : hostOf(service, settings.read().custom.baseURL));
+    return present();
+  });
+  server.post("/api/settings/test", async (): Promise<TestResult> => {
+    const used = new Map(Purpose.options.map((purpose) => choose(purpose)).map(({ provider, model }) => [model, provider]));
+    const results = await Promise.all(
+      [...used].map(async ([model, provider]) => {
+        const problem = await ping(provider).then(
+          () => null,
+          (error: unknown) => {
+            if (error instanceof AiError) return error.message;
+            throw error;
+          },
+        );
+        return { model, problem };
+      }),
+    );
+    return { destination: [...used.values()][0]!.destination, results };
+  });
+  server.post("/api/settings/books", async ({ body }) => {
+    const { folder, bring } = z.object({ folder: z.string(), bring: z.boolean() }).parse(body);
+    if (fixed) throw new UsageError("现在的位置是用环境变量 TRIAL_PLAYGROUND_BOOKS 指定的，要换的话请改它。");
+    const before = library.root;
+    const brought = await library.relocate(folder, bring, (books) => settings.change({ books }));
+    return { before, brought, settings: present() };
+  });
+  server.get("/api/settings/log", async (_request, reply) =>
+    download(reply, `使用记录 ${new Date().toLocaleDateString("sv")}.jsonl`, "application/x-ndjson; charset=utf-8", await library.usage()),
+  );
 
   type Book = { Params: { id: string } };
   server.get("/api/books", async () => ({ folder: library.root, books: await library.list() }));
