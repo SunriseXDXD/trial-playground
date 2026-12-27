@@ -695,11 +695,11 @@ export function openLibrary(root: string, { settled = false } = {}) {
   }
 
   /** 问一轮，或者问清楚了、列出要点 */
-  async function interview(state: State, commission: Commission, enough: boolean, provider: Provider, signal?: AbortSignal): Promise<{ change: Partial<Commission>; calls: number }> {
+  async function interview(state: State, commission: Commission, enough: boolean, provider: Provider, style: string, signal?: AbortSignal): Promise<{ change: Partial<Commission>; calls: number }> {
     const { chapters, known, story } = upTo(state, commission.chapterId);
     const asked = asksOf(commission);
     const progress = { round: commission.rounds.length + 1, enough, left: asked.some((q) => q.left), asked: asked.map((q) => q.text) };
-    const { value, replies } = await complete(provider, { ...buildInterviewRequest(chapters, commission, enough, known, story), signal }, interviewAnswer(chapters, progress));
+    const { value, replies } = await complete(provider, { ...buildInterviewRequest(chapters, commission, enough, known, story, style), signal }, interviewAnswer(chapters, progress));
     const more = pickAsks(value.questions, chapters, progress.asked).map((ask): Ask => ({ id: randomUUID().slice(0, 8), ...ask, answer: null, left: false }));
     const change: Partial<Commission> = more.length > 0 ? { rounds: [...commission.rounds, more] } : { status: "ready", points: pickPoints(value.points) };
     return { change, calls: callsOf(replies) };
@@ -1191,8 +1191,8 @@ export function openLibrary(root: string, { settled = false } = {}) {
         return present(id, state);
       }),
 
-    /** 请 AI 写一段。先问第一轮问题，不动笔 */
-    async commission(id: string, { branch, chapterId, wish, length }: Ordering, provider: Provider): Promise<BookView> {
+    /** 请 AI 写一段。先问第一轮问题，不动笔。style 是作者在设置里定的写作风格 */
+    async commission(id: string, { branch, chapterId, wish, length }: Ordering, provider: Provider, style = ""): Promise<BookView> {
       const said = wish.trim();
       if (said.length > MAX_WISH_CHARS) throw new UsageError(`想写什么，最多说 ${MAX_WISH_CHARS} 个字。`);
       if (length < 1 || length > DRAFT_LENGTHS.at(-1)!) throw new UsageError(`一次最多写 ${DRAFT_LENGTHS.at(-1)} 字。`);
@@ -1202,7 +1202,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         ...{ id: randomUUID().slice(0, 8), branchId: branch, chapterId, wish: said, length },
         ...{ status: "asking", rounds: [], points: [], drafts: [], createdAt: new Date().toISOString() },
       };
-      const { change, calls } = await interview(state, fresh, false, provider);
+      const { change, calls } = await interview(state, fresh, false, provider, style);
       return exclusive(async () => {
         const now = await open(id);
         // 这条枝上没写完的那一段收起来，不删
@@ -1214,7 +1214,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
     },
 
     /** 作者答完一轮。回答先存下来，再让 AI 看还有没有不清楚的 */
-    async reply(id: string, { commissionId, answers, enough }: Replying, provider: Provider): Promise<BookView> {
+    async reply(id: string, { commissionId, answers, enough }: Replying, provider: Provider, style = ""): Promise<BookView> {
       needIdle(commissionId);
       const { state, commission } = await exclusive(async () => {
         const state = await open(id);
@@ -1225,7 +1225,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         amendCommission(state.book, commissionId, { rounds });
         return { state, commission: { ...old, rounds } };
       });
-      const done = await workOn(commissionId, (signal) => interview(state, commission, enough, provider, signal));
+      const done = await workOn(commissionId, (signal) => interview(state, commission, enough, provider, style, signal));
       return exclusive(async () => {
         const { book } = await open(id);
         if (done && commissionOf(book, commissionId).status === "asking") amendCommission(book, commissionId, done.change);
@@ -1245,14 +1245,14 @@ export function openLibrary(root: string, { settled = false } = {}) {
       }),
 
     /** 照要点写一份草稿。没问清楚就不写；写好的和稿子分开存 */
-    async draft(id: string, commissionId: string, provider: Provider): Promise<BookView> {
+    async draft(id: string, commissionId: string, provider: Provider, style = ""): Promise<BookView> {
       const { request, chapter } = await exclusive(async () => {
         const state = await open(id);
         const commission = commissionOf(state.book, commissionId);
         onSameBranch(state, commission);
         needClear(commission);
         const { chapters, known, story } = upTo(state, commission.chapterId);
-        return { request: buildDraftRequest(chapters, commission, known, story), chapter: chapters.at(-1)! };
+        return { request: buildDraftRequest(chapters, commission, known, story, style), chapter: chapters.at(-1)! };
       });
       const done = await workOn(commissionId, (signal) => complete(provider, { ...request, signal }, draftAnswer));
       return exclusive(async () => {

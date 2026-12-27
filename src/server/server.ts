@@ -8,6 +8,7 @@ import { AiError, type Provider } from "../ai/complete.ts";
 import { ping } from "../ai/ping.ts";
 import { chooseService, hostOf, listServices, parseAddress, type ServiceInfo } from "../ai/services.ts";
 import { openLibrary } from "../book.ts";
+import { MAX_STYLE_CHARS } from "../config.ts";
 import { NotYetError, UsageError } from "../errors.ts";
 import { formatDropped } from "../probe/probe.ts";
 import { configFolder, openSettings, Purpose, ServiceId, type Settings, SettingsChange } from "../settings.ts";
@@ -69,7 +70,7 @@ const download = (reply: FastifyReply, name: string, type: string, content: stri
   reply.type(type).header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(content);
 
 /** 设置页看到的样子。没有密钥，只说每家有没有 */
-export type SettingsView = Pick<Settings, "service" | "custom" | "editor" | "aiWrites"> & {
+export type SettingsView = Pick<Settings, "service" | "custom" | "editor" | "aiWrites" | "style"> & {
   /** 作者改过的模型 */
   models: Settings["models"];
   services: ServiceInfo[];
@@ -107,9 +108,9 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   const chosen = settings.read().books;
   const library = openLibrary(books ?? (fixed || chosen || DEFAULT_BOOKS), { settled: !books && !fixed && chosen !== null });
   const present = (): SettingsView => {
-    const { service, custom, models, editor, aiWrites } = settings.read();
+    const { service, custom, models, editor, aiWrites, style } = settings.read();
     const services = listServices(env, settings.keys(), custom.baseURL);
-    return { service, custom, models, editor, aiWrites, services, books: { folder: library.root, fixed: !!fixed } };
+    return { service, custom, models, editor, aiWrites, style, services, books: { folder: library.root, fixed: !!fixed } };
   };
   /** 作者同意过，才拿得到能发送稿子的服务商 */
   const agreed = ({ agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
@@ -162,6 +163,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
       parseAddress(change.custom.baseURL);
       if (change.custom.model === "") throw new UsageError("请填写模型名称，以服务商的文档为准。");
     }
+    if (change.style && change.style.length > MAX_STYLE_CHARS) throw new UsageError(`写作风格最多 ${MAX_STYLE_CHARS} 个字。`);
     settings.change(change);
     return present();
   });
@@ -254,15 +256,15 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   // 下面十个会调用 AI。前三个是请 AI 写一段，要作者先允许过；没问清楚时，library.draft 不写
   server.post<Book>("/api/books/:id/commissions", async ({ params, body }) => {
     const { agreedTo, ...order } = Ask.extend({ wish: z.string(), length: z.number().int() }).parse(body);
-    return library.commission(params.id, order, allowed({ agreedTo }));
+    return library.commission(params.id, order, allowed({ agreedTo }), settings.read().style);
   });
   server.post<Book>("/api/books/:id/commissions/reply", async ({ params, body }) => {
     const { agreedTo, ...replying } = WithAi.extend({ commissionId: z.string(), answers: z.record(z.string(), z.string().nullable()), enough: z.boolean() }).parse(body);
-    return library.reply(params.id, replying, allowed({ agreedTo }));
+    return library.reply(params.id, replying, allowed({ agreedTo }), settings.read().style);
   });
   server.post<Book>("/api/books/:id/commissions/draft", async ({ params, body }) => {
     const { commissionId, ...ai } = WithAi.extend({ commissionId: z.string() }).parse(body);
-    return library.draft(params.id, commissionId, allowed(ai));
+    return library.draft(params.id, commissionId, allowed(ai), settings.read().style);
   });
   server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);

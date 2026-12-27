@@ -28,6 +28,7 @@ export const MAX_IDEA_CHARS = 60;
 /** 让 AI 写一段时，可以选的长短 */
 export const DRAFT_LENGTHS = [500, 1500, 4000] as const;
 export const MAX_WISH_CHARS = 500; // 开头说想写什么，最多多少字
+export const MAX_STYLE_CHARS = 2000; // 设置里的写作风格，每次请 AI 写都会带上
 export const MAX_ASKS = 5; // 动笔之前，一轮最多问几个问题
 export const MAX_POINTS = 20; // 要点最多几条
 export const MAX_POINT_CHARS = 100;

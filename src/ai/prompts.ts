@@ -72,8 +72,11 @@ function order(chapters: Chapter[], { wish, length, rounds }: Pick<Commission, "
 }
 type Order = Pick<Commission, "wish" | "length" | "rounds">;
 
+/** 作者在设置里定的写作风格，接在系统提示词的规则后面。没填就不加 */
+const styled = (system: string, style: string) => (style.trim() === "" ? system : `${system}\n\n${fill(load("系统-写作风格"), { style })}`);
+
 /** 写之前问清楚。enough：作者说不用再问了 */
-export function buildInterviewRequest(chapters: Chapter[], commission: Order, enough: boolean, known?: Known, story = ""): AiRequest {
+export function buildInterviewRequest(chapters: Chapter[], commission: Order, enough: boolean, known?: Known, story = "", style = ""): AiRequest {
   const first = commission.rounds.length === 0;
   const now = first
     ? "这是第一轮。一定要提问，points 留空。"
@@ -83,7 +86,7 @@ export function buildInterviewRequest(chapters: Chapter[], commission: Order, en
   const quote = { chapterId: "c1", text: "照抄的原文" };
   return {
     task: "interview",
-    system: load("系统-问清楚"),
+    system: styled(load("系统-问清楚"), style),
     user: fill(load("问清楚"), { ...order(chapters, commission), now, ...manuscript(chapters, known, story).values }),
     schema: Interview,
     example: first ? { questions: [{ text: "……？", quote }], points: [] } : { questions: [], points: [{ text: "谁做了什么。", by: "author" }, { text: "停在哪里。", by: "ai" }] },
@@ -91,10 +94,10 @@ export function buildInterviewRequest(chapters: Chapter[], commission: Order, en
 }
 
 /** 照要点写一段 */
-export function buildDraftRequest(chapters: Chapter[], commission: Order & Pick<Commission, "points">, known?: Known, story = ""): AiRequest {
+export function buildDraftRequest(chapters: Chapter[], commission: Order & Pick<Commission, "points">, known?: Known, story = "", style = ""): AiRequest {
   return {
     task: "draft",
-    system: load("系统-写草稿"),
+    system: styled(load("系统-写草稿"), style),
     user: fill(load("写草稿"), {
       ...order(chapters, commission),
       points: commission.points.map((p, i) => `${i + 1}. ${p.text}`).join("\n"),

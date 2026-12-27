@@ -63,6 +63,24 @@ describe("请 AI 写的提示词", () => {
     for (const part of ["1. 她先告诉弟弟\n2. 停在门口", "作者答：弟弟", "写「第2章」的开头", "（没有写）", "正文甲"]) expect(user).toContain(part);
     expect(user).not.toContain("{{");
   });
+
+  test("写作风格接在系统提示词的规则后面，原样保留；没填就和原来一样", () => {
+    const style = "短句。对白不加引号，$& 和 {{style}} 照抄。";
+    const points = [{ text: "停在门口", by: "ai" as const }];
+    const builds = [
+      (style?: string) => buildInterviewRequest(two, order, false, undefined, "", style),
+      (style?: string) => buildDraftRequest(two, { ...order, points }, undefined, "", style),
+    ];
+    for (const build of builds) {
+      const plain = build();
+      expect(plain.system).toContain("必须遵守");
+      expect(build(" \n").system).toBe(plain.system);
+      const { system, user } = build(style);
+      expect(system.startsWith(plain.system)).toBe(true);
+      expect(system).toContain(`<style>\n${style}\n</style>`);
+      expect(user).toBe(plain.user);
+    }
+  });
 });
 
 describe("推一把的提示词", () => {

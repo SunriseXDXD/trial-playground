@@ -257,6 +257,32 @@ describe("让 AI 写", () => {
     expect(sent()).toBe(1);
   });
 
+  test("设置里的写作风格只加进「让 AI 写」，改了马上生效；找问题和给灵感不带", async () => {
+    const sent: { task: string; system: string }[] = [];
+    const { server } = spying((request) => {
+      sent.push(request);
+      return mockProvider().send(request);
+    });
+    await openBook(server);
+    await allow(server);
+    await post(server, "/api/settings", { style: "全用短句" });
+    const [{ id: commissionId, rounds }] = (await post(server, WRITE, { ...order, ...real })).json().commissions;
+    const answers = Object.fromEntries(rounds[0].map((q: { id: string }) => [q.id, "信不见了"]));
+    await post(server, `${WRITE}/reply`, { commissionId, answers, enough: false, ...realAi });
+    await post(server, "/api/settings", { style: "全用长句" });
+    await post(server, `${WRITE}/draft`, { commissionId, ...realAi });
+    await post(server, QUESTIONS, real);
+    await post(server, `${bookPath}/ideas`, real);
+    const styleOf = ({ system }: { system: string }) => system.match(/全用.句/)?.[0] ?? null;
+    expect(sent.map((r) => [r.task, styleOf(r)])).toEqual([
+      ["interview", "全用短句"],
+      ["interview", "全用短句"],
+      ["draft", "全用长句"],
+      ["gaps", null],
+      ["ideas", null],
+    ]);
+  });
+
   test("问清楚、改要点、写草稿、采用进枝条", async () => {
     const server = buildServer();
     await openBook(server);

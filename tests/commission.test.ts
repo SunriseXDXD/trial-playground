@@ -295,6 +295,18 @@ describe("让 AI 写", () => {
     expect(await textOf(id, "c3")).toBe(chapters[2]!.text);
   });
 
+  test("提问、列要点和写草稿时，都带上作者定的写作风格", async () => {
+    const id = await book();
+    const provider = spy();
+    const style = "全用短句，不写心理。";
+    const { id: commissionId, rounds } = latest(await shelf.library.commission(id, order, provider, style));
+    const answers = Object.fromEntries(rounds[0]!.map((q) => [q.id, "信不见了"]));
+    await shelf.library.reply(id, { commissionId, answers, enough: false }, provider, style);
+    await shelf.library.draft(id, commissionId, provider, style);
+    expect(provider.sent.map((r) => r.task)).toEqual(["interview", "interview", "draft"]);
+    for (const { system } of provider.sent) expect(system).toContain(style);
+  });
+
   test("字数和要求有上限", async () => {
     const id = await book();
     await expect(start(id, { length: 9000 })).rejects.toThrow("最多");

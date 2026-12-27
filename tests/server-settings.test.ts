@@ -61,6 +61,17 @@ describe("设置页", () => {
     expect(await check("read")).toEqual({ destination: "这台电脑（localhost:11434）", model: "本机的" });
   });
 
+  test("写作风格：默认没有，去掉首尾空白再存，太长就说清楚", async () => {
+    const { get, post } = start();
+    expect((await get("/settings")).json().style).toBe("");
+    expect((await post("/settings", { style: "  短句。\n少用比喻。\n" })).json().style).toBe("短句。\n少用比喻。");
+    const long = await post("/settings", { style: "字".repeat(2001) });
+    expect(long.statusCode).toBe(400);
+    expect(long.json().message).toContain("2000");
+    expect((await get("/settings")).json().style).toBe("短句。\n少用比喻。");
+    expect((await post("/settings", { style: "" })).json().style).toBe("");
+  });
+
   test("字号和行距只接受看得清的范围", async () => {
     const { get, post } = start();
     expect((await post("/settings", { editor: { size: 22, leading: 1.8 } })).statusCode).toBe(200);

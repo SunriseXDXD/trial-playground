@@ -32,9 +32,11 @@ export const Settings = z.looseObject({
   editor: Editor.default({ size: 19, leading: 2 }),
   /** 作者允许 AI 写正文。默认不许 */
   aiWrites: z.boolean().default(false),
+  /** 作者定的写作风格，加进「让 AI 写」的系统提示词 */
+  style: z.string().default(""),
 });
 export type Settings = z.infer<typeof Settings>;
-export const SettingsChange = z.object({ service: ServiceId, custom: Custom, models: Models, editor: Editor, aiWrites: z.boolean() }).partial();
+export const SettingsChange = z.object({ service: ServiceId, custom: Custom, models: Models, editor: Editor, aiWrites: z.boolean(), style: z.string().trim() }).partial();
 type SettingsChange = z.infer<typeof SettingsChange>;
 
 /** 每个密钥记着是给哪个地址用的，换了地址就不能再用，免得发给别家 */
