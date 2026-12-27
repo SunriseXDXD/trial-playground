@@ -1229,6 +1229,39 @@ textarea {
   text-decoration: underline 2px;
   text-underline-offset: 7px;
 }
+/* 第一次用时照着走的四步 */
+.steps {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 0 -8px 4px;
+  padding: 14px 16px 10px;
+  border-radius: 18px;
+  background: var(--press);
+}
+.steps ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  counter-reset: step;
+}
+.steps li {
+  color: var(--ink-soft);
+  counter-increment: step;
+}
+.steps li::before {
+  content: counter(step) " ";
+}
+.steps li[aria-current] {
+  color: var(--ink);
+  font-weight: 700;
+}
+.steps li[data-done] {
+  text-decoration: line-through 1px;
+}
+.steps .quiet {
+  margin-left: -10px;
+}
 .find {
   width: 100%;
 }

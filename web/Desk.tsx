@@ -21,6 +21,8 @@ import { createSaver } from "./saver.ts";
 import { ServicePicker } from "./ServicePicker.tsx";
 import { Shelf } from "./Shelf.tsx";
 import { StoryPanel } from "./Story.tsx";
+import { Steps } from "./Steps.tsx";
+import { stepOf } from "./steps.ts";
 import { useStored } from "./stored.ts";
 import { takeTurns } from "./turns.ts";
 
@@ -100,6 +102,8 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   });
   const [tab, setTab] = useStored<(typeof TABS)[number]>(localStorage, "tab", "故事资料");
   const [open, setOpen] = useStored(localStorage, "guide", true);
+  /** 第一次用，在右边一栏提醒该做哪一步 */
+  const [beginner, setBeginner] = useStored(localStorage, "beginner", true);
   const [guideStatus, setGuideStatus] = useState(IDLE);
   const [storyStatus, setStoryStatus] = useState(IDLE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -193,6 +197,12 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     document.documentElement.dataset.place = view.branch === MAIN ? "main" : "branch";
     return () => void delete document.documentElement.dataset.place;
   }, [view.branch]);
+
+  // 四步都走过一遍，以后打开别的书也不再提醒
+  const learned = stepOf(view) === 4;
+  useEffect(() => {
+    if (learned) setBeginner(false);
+  }, [learned]);
 
   const finding = guideStatus.kind === "finding";
   const busy = finding || progress !== null;
@@ -538,6 +548,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
               </button>
             </header>
             <div className="scroll" key={tab}>
+              {beginner && <Steps questions={view.questions} branches={view.branches} onClose={() => setBeginner(false)} />}
               {tab === "引导" ? (
                 <Guide
                   {...{ chapters, questions, scope, picker, drafts, aim, pushing, droppedNote }}
