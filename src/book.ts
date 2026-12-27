@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
 import { buildMergeRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
-import { ARCHIVE_EVERY, MAX_BRANCH_NAME, MAX_REVISE_CHAPTERS } from "./config.ts";
+import { ARCHIVE_EVERY, MAIN, MAX_BRANCH_NAME, MAX_REVISE_CHAPTERS } from "./config.ts";
 import { UsageError } from "./errors.ts";
 import { writtenChars } from "./diff.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
@@ -41,9 +41,8 @@ import {
   writeData,
 } from "./store.ts";
 import { type Chapter, countChars, fingerprint, isChapterTitle, joinChapters, lastSentence, NEW_TITLE, nextTitle } from "./text.ts";
-import { type BranchView, EMPTY_TREE, MAIN, NO_PROGRESS, Progress, refOf, Tree } from "./tree.ts";
+import { type BranchView, EMPTY_TREE, NO_PROGRESS, Progress, refOf, Tree } from "./tree.ts";
 
-export { MAIN };
 
 /** 页面看到的一本书 */
 export type BookView = {

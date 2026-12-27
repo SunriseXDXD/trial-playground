@@ -30,17 +30,23 @@ export function diffChars(before: string, after: string): DiffPart[] {
   return parts;
 }
 
+/** 开头和结尾各有几个字没变 */
+export function sameEnds(before: string, after: string): { head: number; tail: number } {
+  let [head, tail] = [0, 0];
+  const limit = Math.min(before.length, after.length);
+  while (head < limit && before[head] === after[head]) head++;
+  while (tail < limit - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+  return { head, tail };
+}
+
 /** 有几个字，不算空白和标点 */
 const countWords = (text: string) => [...text.replace(/[\p{P}\p{S}\s]/gu, "")].length;
 
 /** 新加了多少字，不算空白和标点 */
 export function addedChars(before: string, after: string): number {
   // 头尾一样的不用比，长段落里只改几个字时才算得快
-  let [from, to] = [0, 0];
-  const limit = Math.min(before.length, after.length);
-  while (from < limit && before[from] === after[from]) from++;
-  while (to < limit - from && before.at(-1 - to) === after.at(-1 - to)) to++;
-  const [was, now] = [before.slice(from, before.length - to), after.slice(from, after.length - to)];
+  const { head, tail } = sameEnds(before, after);
+  const [was, now] = [before.slice(head, before.length - tail), after.slice(head, after.length - tail)];
   if (was === "" || was.length * now.length > TOO_LONG) return countWords(now);
   const added = diffChars(was, now).filter((part) => part.kind === "added");
   return countWords(added.map((part) => part.text).join(""));

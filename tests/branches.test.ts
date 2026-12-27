@@ -2,8 +2,10 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { mockProvider } from "../src/ai/mock.ts";
-import { MAIN, openLibrary } from "../src/book.ts";
+import { openLibrary } from "../src/book.ts";
+import { MAIN } from "../src/config.ts";
 import { fingerprint } from "../src/text.ts";
+import { pathTo } from "../web/passages.ts";
 import { chapters, useShelf } from "./helpers.ts";
 
 const { shelf, write, readAll, textOf } = useShelf();
@@ -225,4 +227,13 @@ describe("枝条的字数、导出和更新", () => {
     expect(JSON.parse(readFileSync(file(id, "data/tree.json"), "utf8"))).toMatchObject({ version: 1, nodes: [{ title: "甲" }, { title: "乙" }] });
     expect(readdirSync(file(id, "data/backup")).some((name) => name.startsWith("tree-"))).toBe(true);
   });
+});
+
+describe("从主稿走到这条枝", () => {
+  const branches = [{ id: "a", parentId: MAIN, title: "甲" }, { id: "b", parentId: "a", title: "乙" }, { id: "c", parentId: MAIN, title: "丙" }];
+  test.each([
+    [MAIN, []],
+    ["c", ["丙"]],
+    ["b", ["甲", "乙"]],
+  ])("%s", (id, titles) => expect(pathTo(branches, id).map((b) => b.title)).toEqual(titles));
 });

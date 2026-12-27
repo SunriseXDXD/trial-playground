@@ -1,9 +1,7 @@
 import { z } from "zod";
-import { MAX_BRANCH_NAME } from "./config.ts";
+import { MAIN, MAX_BRANCH_NAME } from "./config.ts";
 import { Edit } from "./revise.ts";
 
-/** 主稿 */
-export const MAIN = "main";
 /** 每条枝在存档里各有一条线 */
 export const refOf = (branch: string) => `refs/heads/${branch === MAIN ? MAIN : `node/${branch}`}`;
 

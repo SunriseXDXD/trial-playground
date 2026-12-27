@@ -99,6 +99,8 @@ describe("上次写到的那一句", () => {
 describe("并到上一章", () => {
   const [a, b] = [{ id: "c1", title: "一", text: "甲。\n" }, { id: "c2", title: "二", text: "　　乙。" }];
   test("章名留作一行正文", () => expect(joinChapters(a, b)).toEqual({ id: "c1", title: "一", text: "甲。\n\n二\n　　乙。" }));
+  test("「新的一章」是工具先填上的，作者没起名，就不写进正文", () =>
+    expect(joinChapters(a, { ...b, title: "新的一章" }).text).toBe("甲。\n\n　　乙。"));
   test("空的一章不留空行", () => {
     expect(joinChapters({ ...a, text: "" }, b).text).toBe("二\n　　乙。");
     expect(joinChapters(a, { ...b, title: "", text: "" }).text).toBe("甲。");

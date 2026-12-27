@@ -59,11 +59,14 @@ export function lastSentence(text: string, limit = 50): string {
   return chars.length <= limit ? last : `……${chars.slice(2 - limit).join("")}`;
 }
 
-/** 把一章并到前一章后面。章名留作一行正文，一个字也不丢 */
-export const joinChapters = (before: Chapter, after: Chapter): Chapter => ({
-  ...before,
-  text: [before.text.trimEnd(), [after.title, after.text].filter(Boolean).join("\n")].filter(Boolean).join("\n\n"),
-});
+/** 作者还没起名的章节先叫这个 */
+export const NEW_TITLE = "新的一章";
+
+/** 把一章并到前一章后面。作者起的章名留作一行正文，一个字也不丢 */
+export function joinChapters(before: Chapter, after: Chapter): Chapter {
+  const title = after.title === NEW_TITLE ? "" : after.title;
+  return { ...before, text: [before.text.trimEnd(), [title, after.text].filter(Boolean).join("\n")].filter(Boolean).join("\n\n") };
+}
 
 const DIGITS = "零一二三四五六七八九";
 const UNITS = ["", "十", "百", "千"];
@@ -86,7 +89,6 @@ function writeNumber(n: number): string {
   return text.replace(/零+/g, "零").replace(/零$/, "").replace(/^一十/, "十");
 }
 
-export const NEW_TITLE = "新的一章";
 /** 接在后面的一章叫什么：跟着编号往下排，看不出编号就叫“新的一章” */
 export function nextTitle(last: string): string {
   const [, before, number, after] = last.match(/^\s*(第|Chapter\s+)([零〇一二两三四五六七八九十百千]{1,8}|\d{1,8})([章回节]|$|(?=\s))/i) ?? [];

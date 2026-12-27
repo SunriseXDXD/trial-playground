@@ -22,6 +22,8 @@ export const ADVICE_WORDS = ["应该", "建议", "不如", "可以让"];
 
 /** 两段有多少相同的地方，才算是同一段改写的（0 到 1）。用来数一条枝新写了多少字 */
 export const SAME_PARAGRAPH = 0.3;
+/** 主稿的编号。枝条各有自己的编号 */
+export const MAIN = "main";
 export const MAX_BRANCH_NAME = 40;
 export const ARCHIVE_EVERY = 10 * 60_000; // 连续写作多久自动存档一次，毫秒
 
