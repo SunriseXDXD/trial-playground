@@ -12,7 +12,7 @@ export type Ai = { agreedTo: string };
 async function call<T>(path: string, body?: object): Promise<T> {
   const init = body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(`/api${path}`, init).catch(() => {
-    throw new Error("工具没有在运行。请回到命令窗口重新启动，这个页面不用关。");
+    throw new Error("工具没有在运行。请重新启动，不用关闭这个页面。");
   });
   const reply = await response.json();
   if (!response.ok) throw new Error(reply.message);

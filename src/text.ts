@@ -76,9 +76,9 @@ export function composeCard(bookName: string, chapters: Pick<Chapter, "title" | 
   return [
     `《${bookName}》试读`,
     [
-      `谢谢你愿意先看。下面是我正在写的小说里的一段，共 ${count} 字，读完大约 ${Math.ceil(count / READ_PER_MINUTE) || 1} 分钟。`,
-      "读完请回答最后的三个问题，每题一两句话就好。怎么想就怎么说，不用客气。",
-      "还没有写完，请先不要转给别人。",
+      `谢谢你帮我试读。下面是我正在写的小说里的一段，共 ${count} 字，大约 ${Math.ceil(count / READ_PER_MINUTE) || 1} 分钟读完。`,
+      "读完后，请回答最后的三个问题，每题一两句就好，怎么想就怎么说。",
+      "小说还没写完，请先不要转发。",
     ].join("\n"),
     "——————",
     ...chapters.map(({ title, text }) => `${title}\n\n${text}`),

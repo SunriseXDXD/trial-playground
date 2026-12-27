@@ -71,7 +71,7 @@ export function Welcome({ shelf, problem, onOpen, onNew, onBook, onConfigure }: 
       </div>
       <header>
         <h1>试错娱乐场</h1>
-        <p>在这里写小说。拿不准的情节，开一条枝条试着写，主稿不会变。写不下去时，它从你的稿子里找出三个问题问你，但不替你写。</p>
+        <p>写小说，尽管试。拿不准的情节，开一条枝条写，主稿不变。写不下去时，让 AI 读一读稿子，问你三个问题。答案由你写。</p>
       </header>
 
       {latest ? (
@@ -85,7 +85,7 @@ export function Welcome({ shelf, problem, onOpen, onNew, onBook, onConfigure }: 
                 onNew(String(new FormData(event.currentTarget).get("name")), "");
               }}
             >
-              <label htmlFor="name">给新书起个名字，就可以开始写</label>
+              <label htmlFor="name">给新书起个名字</label>
               <input id="name" name="name" required maxLength={60} pattern=".*\S.*" autoComplete="off" autoFocus placeholder="书名" />
               <button type="submit" className="button primary">
                 开始写
@@ -138,8 +138,7 @@ export function Welcome({ shelf, problem, onOpen, onNew, onBook, onConfigure }: 
           <p role="alert">{problem}</p>
         ) : (
           <p>
-            可以打开 txt 和 Word（.docx）文件，也可以把文件拖到页面上。原来的文件不会被改动，稿子另存在这台电脑{shelf && `的 ${shelf.folder}`}。要发给
-            AI 之前，会先问你。
+            支持 txt 和 Word（.docx），也可以把文件拖进来。原文件不会改动，稿子保存在这台电脑{shelf && `的 ${shelf.folder}`}。发给 AI 之前，会先问你。
           </p>
         )}
       </footer>

@@ -40,7 +40,7 @@ function EditItem({ edit, chapter, focused, busy, onFocus, onSettle }: { edit: E
           {status === "open" && suggestion !== null ? <Diff before={current} after={suggestion} /> : current || "（这一句删掉了）"}
           {after}
         </p>
-        {status === "open" && <span>{suggestion === null ? `${reason}。换几个字解决不了，要你自己写。` : reason}</span>}
+        {status === "open" && <span>{suggestion === null ? `${reason}。这里需要你自己写。` : reason}</span>}
       </button>
       {own !== null ? (
         <form
@@ -115,10 +115,10 @@ export function Edits({ view, focusId, busy, onFocus, onSettle, onAdoptAll }: Pr
   const others = open.filter((e) => !renames.has(e.correctionId));
 
   return (
-    <section className="edits" aria-label="稿子里要跟着改的地方">
+    <section className="edits" aria-label="稿子里需要修改的地方">
       {others.length > 0 && (
         <>
-          <h3>稿子里要跟着改的地方（{others.length}）</h3>
+          <h3>稿子里需要修改的地方（{others.length}）</h3>
           <ol>{others.map(show)}</ol>
         </>
       )}
@@ -138,7 +138,7 @@ export function Edits({ view, focusId, busy, onFocus, onSettle, onAdoptAll }: Pr
             <details>
               <summary>一处一处看</summary>
               <ol>{edits.slice(0, SHOWN).map(show)}</ol>
-              {edits.length > SHOWN && <p className="hint">后面还有 {edits.length - SHOWN} 处，处理掉前面的会接着列出来。</p>}
+              {edits.length > SHOWN && <p className="hint">另有 {edits.length - SHOWN} 处，处理完这些就会显示。</p>}
             </details>
           </div>
         );
@@ -147,7 +147,7 @@ export function Edits({ view, focusId, busy, onFocus, onSettle, onAdoptAll }: Pr
         <details>
           <summary>处理过的（{settled.length}）</summary>
           <ol>{settled.slice(0, SHOWN).map(show)}</ol>
-          {settled.length > SHOWN && <p className="hint">只列前 {SHOWN} 处。更早的样子可以在左下角的“存档”里恢复。</p>}
+          {settled.length > SHOWN && <p className="hint">只显示前 {SHOWN} 处。更早的稿子，在左下角的「存档」里恢复。</p>}
         </details>
       )}
     </section>

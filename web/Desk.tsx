@@ -77,8 +77,8 @@ function describeScope(chapters: Chapter[], known: Known): { text: string; tooLo
     const inRow = sent.length > 2 && last - first === sent.length - 1;
     const range = inRow ? `「${sent[0]!.title}」到「${sent.at(-1)!.title}」` : sent.map((c) => `「${c.title}」`).join("");
     const told = known.story.characters.length > 0 || known.story.plots.some((p) => p.read);
-    const more = skipped.length > 0 ? `还有 ${skipped.length} 章没整理过资料，又放不下，这次不读。` : "";
-    return { text: `会读${range}，共 ${count} 字${told ? "，还有整理好的故事资料" : ""}。${more}`, tooLong: false };
+    const more = skipped.length > 0 ? `另有 ${skipped.length} 章没整理过，这次放不下，先不读。` : "";
+    return { text: `会读${range}，共 ${count} 字${told ? "，以及故事资料" : ""}。${more}`, tooLong: false };
   } catch (error) {
     return { text: messageOf(error), tooLong: true };
   }
@@ -267,7 +267,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
         },
         onRefuse: () => {
           setAsking(null);
-          report(note("没有同意，什么都没有发送。"));
+          report(note("已取消，没有发送任何内容。"));
         },
       });
     } catch (error) {
@@ -278,7 +278,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const count = (calls: number) => setWork((w) => ({ ...w, calls: w.calls + calls }));
 
   const find = async (ai: api.Ai) => {
-    setGuideStatus({ kind: "finding", text: "正在读稿子，通常要等一两分钟。你可以继续写。" });
+    setGuideStatus({ kind: "finding", text: "正在读稿子，大约一两分钟。你可以继续写。" });
     setDroppedNote("");
     try {
       await saver.flush();
@@ -289,8 +289,8 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
       setDroppedNote(found.droppedNote);
       const fresh = found.view.questions.filter((q) => q.type !== "own" && old.every((o) => o.id !== q.id)).length;
       const none = "这一章暂时没找到好问题。换一章试试，或者写下你自己的问题。";
-      const elsewhere = found.view.branch === branch ? "" : `放在${nameOf(branch)}里了。`;
-      setGuideStatus(note(fresh === 0 ? none : `找到 ${fresh} 个问题。${elsewhere || "挑一个想写的，先答一句。"}`));
+      const elsewhere = found.view.branch === branch ? "" : `已放在${nameOf(branch)}里。`;
+      setGuideStatus(note(fresh === 0 ? none : `找到 ${fresh} 个问题。${elsewhere || "挑一个，先答一句。"}`));
     } catch (error) {
       setGuideStatus(problemOf(error));
     }
@@ -298,7 +298,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
 
   const push = async (questionId: string, kind: PushKind, ai: api.Ai) => {
     const report = (status: Status) => setPushing({ id: questionId, status });
-    report({ kind: "finding", text: "正在想，你可以继续写" });
+    report({ kind: "finding", text: "正在想。你可以继续写。" });
     try {
       const next = await api.pushQuestion(id, questionId, kind, ai);
       show(next);
@@ -328,11 +328,11 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     setStoryStatus({ kind: "finding", text: "正在整理故事资料，你可以继续写" });
     try {
       await each(chapterIds, (chapterId) => api.readChapter(id, chapterId, ai));
-      if (stopped.current) return setStoryStatus(note("停下了。整理好的都留着，随时可以接着整理。"));
+      if (stopped.current) return setStoryStatus(note("已停下。整理好的都已保存，随时可以继续。"));
       const merged = await api.mergeStory(id, ai);
       show(merged);
       count(merged.calls);
-      setStoryStatus(note("整理好了。点任何一条就能改。"));
+      setStoryStatus(note("整理好了。"));
     } catch (error) {
       setStoryStatus(problemOf(error));
     } finally {
@@ -344,15 +344,15 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     const { chapterIds } = latest.current.pending;
     const known = new Set(latest.current.edits.map((e) => e.id));
     const found = new Set<string>();
-    setStoryStatus({ kind: "finding", text: "正在找稿子里要跟着改的句子" });
+    setStoryStatus({ kind: "finding", text: "正在找需要修改的句子" });
     try {
       await each(chapterIds, async (chapterId) => {
         const done = await api.reviseChapter(id, chapterId, ai);
         for (const edit of done.edits) if (!known.has(edit.id)) found.add(edit.id);
         return done;
       });
-      const result = found.size > 0 ? `找到 ${found.size} 处。你点了「采用」，稿子才会变。` : "没有找到要跟着改的句子。";
-      setStoryStatus(note(stopped.current ? "停下了。已经找到的都列在下面。" : result));
+      const result = found.size > 0 ? `找到 ${found.size} 处。点「采用」后，稿子才会修改。` : "没有找到需要修改的句子。";
+      setStoryStatus(note(stopped.current ? "已停下。找到的列在下面。" : result));
     } catch (error) {
       setStoryStatus(problemOf(error));
     } finally {
@@ -556,7 +556,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                   focusId={focus?.id ?? null}
                   status={guideStatus}
                   onFind={() =>
-                    withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，回答格式不对时再加 1 次", setGuideStatus, find)
+                    withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，格式不对时重试 1 次", setGuideStatus, find)
                   }
                   onFocus={jump}
                   onDraft={draft}
@@ -579,7 +579,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                     withConsent(
                       "think",
                       "这个问题、你写的答案和引用的原文",
-                      "调用 1 次，提示不合格时再加 1 次",
+                      "调用 1 次，提示不合格时重试 1 次",
                       (status) => setPushing({ id: questionId, status }),
                       (ai) => push(questionId, kind, ai),
                     )
@@ -598,11 +598,11 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                   }
                   onStop={() => {
                     stopped.current = true;
-                    setStoryStatus({ kind: "finding", text: "正在停下，等手上的几章做完" });
+                    setStoryStatus({ kind: "finding", text: "正在停下，先读完手上这几章" });
                   }}
                   onRevise={() => {
                     const { length } = view.pending.chapterIds;
-                    withConsent("think", `可能要跟着改的 ${length} 章`, `大约调用 ${length} 次`, setStoryStatus, revise);
+                    withConsent("think", `可能需要修改的 ${length} 章`, `大约调用 ${length} 次`, setStoryStatus, revise);
                   }}
                   onChange={(change) => did(() => api.correctStory(id, change))}
                   onDismiss={(correctionId) => act(() => api.dismissChange(id, correctionId))}
@@ -626,7 +626,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
 
         {(unsaved || problem) && (
           <div className="glass notice" role="alert">
-            <p>{unsaved ? `刚写的还没存上，会一直重试。${unsaved}` : problem}</p>
+            <p>{unsaved ? `刚写的还没存上，正在重试。${unsaved}` : problem}</p>
             {!unsaved && (
               <button type="button" className="quiet" onClick={() => onProblem("")}>
                 知道了

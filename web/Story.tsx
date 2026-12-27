@@ -200,7 +200,7 @@ export function StoryPanel(props: Props) {
           {title}
         </button>
         {!read && <p className="hint">这一章还没整理。</p>}
-        {view.stale.includes(chapterId) && <p className="hint">这一章后来改过，下面还是以前的。</p>}
+        {view.stale.includes(chapterId) && <p className="hint">这一章后来改过，资料还没更新。</p>}
         <dl>
           {line("happened", happened, "发生了什么")}
           {line("changed", changed, "局面有什么变化")}
@@ -232,7 +232,7 @@ export function StoryPanel(props: Props) {
   const unfinished = story.unread.length > 0 || view.unmerged;
   const needsAi = !busy && (unfinished || pending.changes.length > 0);
   const { length: next } = pending.chapterIds;
-  const remind = pending.started ? `还有 ${next + pending.more} 章没跟着看` : `改了 ${pending.changes.length} 处资料，稿子还没跟着看`;
+  const remind = pending.started ? `还有 ${next + pending.more} 章没检查` : `改了 ${pending.changes.length} 处资料，稿子还没检查`;
   // 有改法等着作者决定时，先列出来
   const waiting = edits.some((e) => e.status === "open");
   const list = <Edits view={view} focusId={focusId} busy={busy} onFocus={props.onEdit} onSettle={props.onSettle} onAdoptAll={props.onAdoptAll} />;
@@ -263,7 +263,7 @@ export function StoryPanel(props: Props) {
       {waiting && list}
       {!busy && pending.changes.length > 0 && (
         <section className="pending">
-          <h3>{pending.started ? "还有几章没跟着看" : "你改了资料，稿子还没跟着看"}</h3>
+          <h3>{pending.started ? "还有几章没检查" : "资料改了，稿子要跟着改吗？"}</h3>
           <ul>
             {pending.changes.map(({ id, text }) => (
               <li key={id}>
@@ -278,9 +278,9 @@ export function StoryPanel(props: Props) {
             按修改调整稿子
           </button>
           <p className="hint">
-            会查 {next} 章，大约调用 AI {next} 次。
-            {pending.more > 0 && `还有 ${pending.more} 章，查完这些再点一次。`}
-            只列出要改的地方，你点了「采用」，稿子才会变。
+            检查 {next} 章，大约调用 AI {next} 次。
+            {pending.more > 0 && `另有 ${pending.more} 章，查完这些再点一次。`}
+            先列出要改的地方，点「采用」后才会修改。
           </p>
         </section>
       )}
@@ -288,10 +288,10 @@ export function StoryPanel(props: Props) {
         <section className="pending">
           <h3>
             {story.unread.length === view.chapters.length
-              ? "还没有整理过故事资料"
+              ? "还没有故事资料"
               : story.unread.length > 0
                 ? `有 ${story.unread.length} 章还没整理`
-                : "还没把各章里的同一个人归到一起"}
+                : "各章里的同一个人物还没合并"}
           </h3>
           <button type="button" className={pending.changes.length > 0 ? "button" : "button primary"} onClick={() => props.onRead(story.unread)}>
             {story.unread.length === view.chapters.length ? "整理故事资料" : "接着整理"}
@@ -303,8 +303,8 @@ export function StoryPanel(props: Props) {
       {!waiting && list}
       {!busy && !needsAi && view.stale.length > 0 && (
         <details className="stale">
-          <summary>有 {view.stale.length} 章后来改过，资料还是以前的</summary>
-          <p className="hint">接着写不受影响。想让资料跟上，再整理一次这几章；你自己改过的资料不会变。</p>
+          <summary>有 {view.stale.length} 章改过，资料还没更新</summary>
+          <p className="hint">重新整理这几章，资料就会更新。你改过的资料不变。</p>
           {picker}
           <button type="button" className="button" onClick={() => props.onRead(view.stale)}>
             重新整理
@@ -350,7 +350,7 @@ export function StoryPanel(props: Props) {
         </details>
       )}
       {edits.length === 0 && story.characters.length > 0 && !needsAi && !busy && (
-        <p className="hint">点任何一条就能改。改完之后，可以让 AI 找出稿子里要跟着改的句子。</p>
+        <p className="hint">点一下就能改。改完后，可以让 AI 找出稿子里需要修改的句子。</p>
       )}
       {reviseButton && <Reminder target={reviseButton} text={remind} />}
     </>

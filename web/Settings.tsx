@@ -19,10 +19,10 @@ const messageOf = (error: unknown) => (error instanceof Error ? error.message : 
 const PURPOSES: Record<Purpose, string> = { think: "找问题、改原句用的模型", check: "检查枝条影响用的模型", read: "整理故事资料用的模型" };
 /** 密钥从哪里来 */
 const WHERE: Record<ServiceId, string> = {
-  claude: "密钥在 platform.claude.com 申请。也可以不填，用 ant auth login 登录代替，方法见 README。",
-  deepseek: "密钥在 platform.deepseek.com 申请。",
-  qwen: "密钥在阿里云百炼申请，要用中国内地地区的。",
-  custom: "密钥向这家服务商申请。这台电脑上运行的模型不需要密钥。",
+  claude: "在 platform.claude.com 申请密钥。也可以改用 ant auth login 登录，方法见 README。",
+  deepseek: "在 platform.deepseek.com 申请密钥。",
+  qwen: "在阿里云百炼申请密钥，地区选中国内地。",
+  custom: "向服务商申请密钥。这台电脑上的模型不需要密钥。",
 };
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -56,14 +56,14 @@ function Writing({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
           <input type="range" min={1.4} max={2.8} step={0.1} value={leading} onChange={({ target }) => change({ size, leading: Number(target.value) })} />
         </label>
       </div>
-      <p className="specimen">正文会是这样的大小和行距。这只影响你在这里看到的样子，不改动稿子，也不影响导出的文件。</p>
+      <p className="specimen">正文会以这样的字号和行距显示。只改变屏幕上的样子，稿子和导出的文件不变。</p>
       {problem && <p role="alert">{problem}</p>}
     </Section>
   );
 }
 
 function KeyField({ info }: { info: ServiceInfo }) {
-  const now = { saved: "已经保存了，要换才填", env: `正在用环境变量 ${info.keyName} 里的，也可以在这里填`, none: "粘贴到这里" }[info.key ?? "none"];
+  const now = { saved: "已保存，更换时再填", env: `正在使用环境变量 ${info.keyName}，也可以在这里填`, none: "粘贴密钥" }[info.key ?? "none"];
   return (
     <label className="field">
       <span>密钥</span>
@@ -113,7 +113,7 @@ function Service({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
     event.preventDefault();
     attempt(async () => {
       await save();
-      setStatus("保存好了。");
+      setStatus("已保存。");
     });
   };
 
@@ -149,10 +149,10 @@ function Service({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
             <input name="model" autoComplete="off" spellCheck={false} placeholder={info.models!.think} defaultValue={models[service]?.think} />
           </label>
         )}
-        {service !== "custom" && <p className="hint">模型空着就用默认的，也就是框里灰色的那个。</p>}
+        {service !== "custom" && <p className="hint">不填，就用框里灰色显示的默认模型。</p>}
         <KeyField info={info} />
         <p className="hint">
-          {WHERE[service]}密钥只存在这台电脑上，不和书放在一起，存好以后这里也不再显示。
+          {WHERE[service]}密钥只存在这台电脑上，和书分开存放，保存后不再显示。
         </p>
         <div className="actions">
           <button type="submit" className="button primary" disabled={busy}>
@@ -182,7 +182,7 @@ function Service({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
               onClick={() =>
                 attempt(async () => {
                   onSettings(await api.saveKey(service, null));
-                  setStatus("密钥删掉了。");
+                  setStatus("密钥已删除。");
                 })
               }
             >
@@ -190,7 +190,7 @@ function Service({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
             </button>
           )}
         </div>
-        <p className="hint">测试会先保存，再给用到的每个模型发一句固定的话，不发稿子。如果收费，只有这一句话的钱。</p>
+        <p className="hint">测试前会先保存，再向每个模型发送一句固定的话，不发送稿子。可能产生少量费用。</p>
         <div role="status">
           {status && <p>{status}</p>}
           {tested && (
@@ -219,7 +219,7 @@ function Books({ settings, onMove }: Pick<Props, "settings" | "onMove">) {
     <Section title="稿子放在哪里">
       <p className="where">{folder}</p>
       {fixed ? (
-        <p className="hint">这个位置是用环境变量 TRIAL_PLAYGROUND_BOOKS 指定的，要换的话请改它。</p>
+        <p className="hint">这个位置由环境变量 TRIAL_PLAYGROUND_BOOKS 指定。要更换，请修改这个变量。</p>
       ) : (
         <form
           className="fields"
@@ -233,7 +233,7 @@ function Books({ settings, onMove }: Pick<Props, "settings" | "onMove">) {
             try {
               const { before, brought } = await onMove(String(data.get("folder")), data.has("bring"));
               target.reset();
-              setStatus(`换好了。${brought > 0 ? `带过去 ${brought} 本，` : ""}原来的那份还在 ${before}，没有动。`);
+              setStatus(`已更换。${brought > 0 ? `复制了 ${brought} 本书。` : ""}原来的仍保留在 ${before}。`);
             } catch (error) {
               setProblem(messageOf(error));
             } finally {
@@ -242,12 +242,12 @@ function Books({ settings, onMove }: Pick<Props, "settings" | "onMove">) {
           }}
         >
           <label className="field">
-            <span>换到哪个文件夹？写完整的位置，没有的话会新建</span>
+            <span>新位置。写完整的路径，没有这个文件夹会自动新建</span>
             <input name="folder" required pattern=".*\S.*" autoComplete="off" spellCheck={false} placeholder={/^[A-Z]:/i.test(folder) ? "D:\\小说" : "/Users/你的名字/小说"} />
           </label>
           <label className="check">
             <input type="checkbox" name="bring" defaultChecked />
-            把现在的书复制过去，原来的留着不动
+            把现在的书复制过去，原来的保留
           </label>
           <div className="actions">
             <button type="submit" className="button" disabled={busy}>
@@ -271,7 +271,7 @@ export function Settings({ settings, onSettings, onMove, onClose }: Props) {
         <Service {...{ settings, onSettings }} />
         <Books {...{ settings, onMove }} />
         <Section title="使用记录">
-          <p>工具会在每本书的文件夹里记下你什么时候找了问题、答了问题、写了多少字，用来看这些问题有没有帮上忙。只记时间、字数和编号，不记稿子、问题和答案的内容，也不会上传。</p>
+          <p>记录你什么时候找问题、答问题，写了多少字，用来了解这些问题有没有帮助。只有时间、字数和编号，不含稿子、问题和答案。记录存在每本书的文件夹里，不会上传。</p>
           <div className="actions">
             <a className="button" href={api.USAGE_URL} download>
               导出使用记录

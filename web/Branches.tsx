@@ -200,12 +200,12 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
           MAIN,
           "主稿",
           <>
-            现在认定的版本。{heard(MAIN)}
+            现在采用的版本。{heard(MAIN)}
           </>,
         )}
         {under(MAIN)}
         {branches.length === 0 && (
-          <p className="hint">还没有枝条。写到拿不准的地方，点上面的「开枝试写」，在枝条上试着写。写成什么样，主稿都不会变。</p>
+          <p className="hint">还没有枝条。遇到拿不准的情节，点上方的「开枝试写」。主稿不变。</p>
         )}
       </article>
       {parking && (
@@ -234,7 +234,7 @@ export function Full({ seeds, onOpen, onPark, onClose }: FullProps) {
         key="reason"
         branch={parking}
         as="parked"
-        more="搁置之后，就能接着开新的枝条。"
+        more="搁置后，就能开新的枝条。"
         onDone={(why) => onPark(parking.id, why)}
         onClose={() => setParking(null)}
       />
@@ -242,7 +242,7 @@ export function Full({ seeds, onOpen, onPark, onClose }: FullProps) {
   return (
     <Dialog key="full" title={`已经有 ${seeds.length} 颗种子了`} onClose={onClose}>
       <p>
-        新写不到 {ALIVE_CHARS} 字的枝条叫种子，同时最多 {MAX_SEEDS} 颗。先把其中一条写下去，写满 {ALIVE_CHARS} 字就不算种子；或者搁置一条，再开新的。
+        新写不到 {ALIVE_CHARS} 字的枝条叫种子，最多同时有 {MAX_SEEDS} 颗。把其中一条写满 {ALIVE_CHARS} 字，或者搁置一条，就能开新的。
       </p>
       <ul className="seeds">
         {seeds.map((seed) => (
@@ -286,10 +286,10 @@ export function Fork({ from, chapter, question, onDone, onClose }: ForkProps) {
         }}
       >
         <p>
-          从{from}现在的样子分出去，接着写「{chapter}」。在枝条上怎么改，{from}都不会变，随时可以切换回来。
+          从{from}分出一条枝，接着写「{chapter}」。{from}不变，随时可以切换回来。
         </p>
         <label className="field">
-          <span>想试什么？用一句话记下来，就是这条枝的名字</span>
+          <span>想试什么？写一句话，作为枝条的名字</span>
           <input
             name="title"
             className="own"
@@ -304,7 +304,7 @@ export function Fork({ from, chapter, question, onDone, onClose }: ForkProps) {
         </label>
         {pushes.length > 0 && (
           <fieldset className="hints">
-            <legend className="hint">写的时候，上面会一直显示你的答案。再带上哪句提示？</legend>
+            <legend className="hint">写作时，上方会显示你的答案。再带上哪句提示？</legend>
             {pushes.map(({ text, at }, i) => (
               <label key={at}>
                 <input type="radio" name="hint" value={text} defaultChecked={i === pushes.length - 1} />

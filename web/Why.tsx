@@ -56,8 +56,8 @@ export function WhyFields({ branch, ask, reason, onReason }: FieldsProps) {
 }
 
 const PUTTING = {
-  parked: { done: "搁置", ask: "为什么先放下？写一句，以后回来看得懂" },
-  dead: { done: "留作枯枝", ask: "为什么不用它？写一句，以后回来看得懂" },
+  parked: { done: "搁置", ask: "为什么先放下？写一句，方便以后回看" },
+  dead: { done: "留作枯枝", ask: "为什么不用它？写一句，方便以后回看" },
 };
 export type Putting = keyof typeof PUTTING;
 
@@ -68,7 +68,7 @@ export function PutAway({ branch, as, more = "", onDone, onClose }: Props) {
   const { done, ask } = PUTTING[as];
   return (
     <Dialog title={`${as === "dead" ? "把" : "搁置"}「${branch.title}」${as === "dead" ? "留作枯枝" : ""}`} onClose={onClose}>
-      <p>写的字都留着，随时能打开，也能恢复。{more}</p>
+      <p>内容都会保留，随时可以打开或恢复。{more}</p>
       <form
         className="fields"
         onSubmit={(event) => {

@@ -136,17 +136,17 @@ export function MakeCard({ bookName, branch, currentId, load, onCopied, onClose 
       await navigator.clipboard.writeText(card).catch(() => {
         // 浏览器不让直接复制时，换老办法
         box.current!.select();
-        if (!document.execCommand("copy")) throw new Error("浏览器不让复制。请在上面的文字里按 Ctrl+A 全选，再按 Ctrl+C。");
+        if (!document.execCommand("copy")) throw new Error("浏览器不允许复制。请点一下上面的文字，按 Ctrl+A 全选，再按 Ctrl+C。");
       });
       await onCopied(branch, chosen.map((c) => c.id));
-      setStatus("复制好了，可以去发给朋友。收到回复后，点「记一条试读」填进来。");
+      setStatus("已复制，可以发给朋友了。收到回复后，点「记一条试读」。");
     } catch (error) {
       setStatus(messageOf(error));
     }
   };
   return (
     <Dialog title="做试读卡" onClose={onClose}>
-      <p>选几章给朋友看。复制之后由你自己发，工具不会替你发给任何人。</p>
+      <p>选几章，复制后发给朋友。工具不会替你发送。</p>
       {chapters?.length === 0 && <p>还没有写好的章节。</p>}
       <div className="chosen" role="group" aria-label="给朋友看哪几章">
         {chapters?.map(({ id, title, text }) => (
@@ -193,7 +193,7 @@ export function Record({ branch, reading, onDone, onClose }: RecordProps) {
   );
   return (
     <Dialog title={reading ? `改${reading.reader}的试读记录` : "记一条试读"} onClose={onClose}>
-      <p>朋友读的是{nameOf(branch)}。照他们的原话记就好，没回答的可以空着。</p>
+      <p>朋友读的是{nameOf(branch)}。记下原话就好，没回答的留空。</p>
       <form
         className="fields"
         onSubmit={async (event) => {
@@ -223,7 +223,7 @@ export function Record({ branch, reading, onDone, onClose }: RecordProps) {
                   {timeOf(card.at)} 发出去的{titlesOf(card)}
                 </option>
               ))}
-              <option value="">{reading ? "和原来记的一样" : "不是试读卡，是现在的样子"}</option>
+              <option value="">{reading ? "和原来记的一样" : "现在的稿子，没用试读卡"}</option>
             </select>
           </label>
         )}

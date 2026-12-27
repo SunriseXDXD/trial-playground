@@ -73,7 +73,7 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
                 <button type="button" className="turn" aria-current={isCurrent || undefined} onClick={() => on.onTurn(id)}>
                   <span>{title || "没有章名"}</span>
                   {here.length > 0 && (
-                    <span className="spots" title="这一章有问题的出处">
+                    <span className="spots" title="有问题引用了这一章">
                       {here.map((q) => (
                         <Marble key={q.id} marble={q.marble} />
                       ))}
@@ -123,7 +123,7 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
       </footer>
       {removing && (
         <Dialog title={`删掉「${removing.title}」？`} onClose={() => setRemoving(null)}>
-          <p>删之前会先存档，以后在「存档」里恢复，就能找回来。</p>
+          <p>删除前会先存档。想找回时，在「存档」里恢复。</p>
           <div className="actions">
             <button
               type="button"

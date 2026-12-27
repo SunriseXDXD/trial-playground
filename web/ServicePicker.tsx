@@ -4,7 +4,7 @@ import type { ServiceId } from "../src/settings.ts";
 
 type SelectProps = { settings: SettingsView; disabled?: boolean; onChoose: (service: ServiceId) => void };
 
-const lacking = ({ id, ready }: ServiceInfo, { custom }: SettingsView) => (ready ? "" : id === "custom" && custom.baseURL === "" ? "（还没有填）" : "（还没有密钥）");
+const lacking = ({ id, ready }: ServiceInfo, { custom }: SettingsView) => (ready ? "" : id === "custom" && custom.baseURL === "" ? "（未填写）" : "（没有密钥）");
 
 /** 选哪家 AI 来读稿子 */
 export function ServiceSelect({ settings, disabled, onChoose }: SelectProps) {

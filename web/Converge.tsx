@@ -113,7 +113,7 @@ export function Converge({ view, parentId, first, drafts, ...on }: Props) {
             return false;
           }
           setAdopting(null);
-          setDone(`已经并入${into}。${into}原来的样子在「存档」里，随时能恢复。`);
+          setDone(`已并入${into}。原来的${into}在「存档」里，随时可以恢复。`);
           return true;
         }}
       />
@@ -127,7 +127,7 @@ export function Converge({ view, parentId, first, drafts, ...on }: Props) {
         </h1>
         <p className="hint">
           {group.length === 1 ? "只有一条枝。" : `一共 ${group.length} 条枝。`}
-          这里只列改过的章节，和开枝时的样子相比：竖线和底色标出新写的，划掉的是删去的。
+          只显示开枝后改过的章节。带底色或竖线的是新写的，划掉的是删去的。
         </p>
         {question && (
           <button type="button" className="quiet" onClick={() => on.onQuestion(question)}>
@@ -228,7 +228,7 @@ function Pane({ branch, group, compared: { comparison, problem }, rows, missing,
         {comparison?.moved && <p className="hint">调整过章节的顺序。</p>}
         {comparison && comparison.impact.notes.length > 0 && (
           <>
-            <p className="hint">影响检查找到的 {comparison.impact.notes.length} 处，点一下去看：</p>
+            <p className="hint">影响检查找到 {comparison.impact.notes.length} 处，点一下查看：</p>
             <Notes notes={comparison.impact.notes} onSee={(note) => onSee(comparison.into, note)} />
           </>
         )}
@@ -276,8 +276,8 @@ function Pane({ branch, group, compared: { comparison, problem }, rows, missing,
             恢复
           </button>
         )}
-        {status === "adopted" && <span className="hint">恢复后能接着写、再采用一次，{comparison ? nameOf(comparison.into) : "上一级"}不会退回去</span>}
-        {nothing && status !== "adopted" && <span className="hint">和{nameOf(comparison.into)}一样，没有可以采用的</span>}
+        {status === "adopted" && <span className="hint">恢复后可以接着写，也可以再次采用。{comparison ? nameOf(comparison.into) : "上一级"}保持现在的样子</span>}
+        {nothing && status !== "adopted" && <span className="hint">和{nameOf(comparison.into)}相同，没有可以采用的改动</span>}
       </footer>
     </section>
   );
@@ -354,7 +354,7 @@ function Adopt({ book, branch, comparison, into, drafts, onCompared, onStale, on
             采用<span className="own">「{branch.title}」</span>
           </h1>
           <p>
-            并进{into}。{into}现在的样子会先存档，随时能找回来。这条枝也还留在树上。
+            把这条枝并入{into}。现在的{into}会先存档，随时可以恢复。枝条仍留在树上。
           </p>
         </header>
 
@@ -389,7 +389,7 @@ function Adopt({ book, branch, comparison, into, drafts, onCompared, onStale, on
 
         <section className="fields">
           <h2>为什么采用它</h2>
-          <WhyFields branch={branch.id} ask="写一句，以后回来看得懂" reason={drafts[whyKey]} onReason={(text) => on.onDraft(whyKey, text)} />
+          <WhyFields branch={branch.id} ask="写一句理由，方便以后回看" reason={drafts[whyKey]} onReason={(text) => on.onDraft(whyKey, text)} />
           <div className="actions">
             <button type="submit" className="button primary">
               采用
@@ -418,7 +418,7 @@ function Conflict({ step: { id, now, mine }, into, above, use, own, onUse, onOwn
     <fieldset className="conflict">
       <legend>
         <span className="own">{(now ?? mine)!.title}</span>
-        <span className="hint">开枝以后，{into}和枝条都改过这一章。选用哪一份？</span>
+        <span className="hint">开枝后，{into}和枝条都改过这一章。用哪一份？</span>
       </legend>
       <div className="picks">
         {pick("parent", now ? `用${above}的` : `用${above}的，这一章已经删掉了`)}
@@ -436,7 +436,7 @@ function Conflict({ step: { id, now, mine }, into, above, use, own, onUse, onOwn
           <div className="picks">{pick("own", "我自己改")}</div>
           {use === "own" && (
             <label className="field">
-              <span>从枝条上的这一份改起，改好的会写进{into}</span>
+              <span>在枝条的这一份上修改，改好后写进{into}</span>
               <textarea className="own" rows={12} value={own} onChange={({ target }) => onOwn(target.value)} />
             </label>
           )}
@@ -476,7 +476,7 @@ function Impact({ book, comparison, into, onConsent, onCalls, onSee, onCompared,
         onCompared(now);
       };
       await takeTurns(chapterIds, AT_ONCE, next, () => stopped.current);
-      setStatus(stopped.current ? { kind: "note", text: "停下了。查过的都留着。" } : IDLE);
+      setStatus(stopped.current ? { kind: "note", text: "已停下。查过的结果都已保存。" } : IDLE);
     } catch (error) {
       setStatus({ kind: "problem", text: messageOf(error) });
       onStale();
@@ -486,16 +486,16 @@ function Impact({ book, comparison, into, onConsent, onCalls, onSee, onCompared,
   };
 
   const { length } = chapterIds;
-  const rest = more > 0 ? `先查最近的 ${length} 章，后面还有 ${more} 章。` : `后面有 ${length} 章可能受影响。`;
+  const rest = more > 0 ? `先查最近的 ${length} 章，另有 ${more} 章。` : `后面有 ${length} 章可能受影响。`;
   return (
     <section>
       <h2>影响检查</h2>
-      {length === 0 && checked.length === 0 && <p className="hint">改动后面没有可能受影响的章节，不用查。</p>}
+      {length === 0 && checked.length === 0 && <p className="hint">后面没有可能受影响的章节，不用查。</p>}
       {length > 0 && !progress && (
         <>
           <p className="hint">
-            请 AI 看看{into}后面的章节，有没有和这次改动对不上的地方。它只提醒，不改稿子；不查也能采用。{rest}
-            {cut && "改动很长，只带前面 1 万字左右去查。"}
+            让 AI 检查改动后面的章节，找出对不上的地方。只提醒，不改稿子，也可以跳过。{rest}
+            {cut && "改动较长，只用前面约 1 万字来查。"}
           </p>
           <button
             type="button"
@@ -519,7 +519,7 @@ function Impact({ book, comparison, into, onConsent, onCalls, onSee, onCompared,
       </div>
       {checked.length > 0 && !progress && (
         <p>
-          查了 {checked.length} 章，{notes.length === 0 ? "没有找到对不上的地方。" : `有 ${notes.length} 处可能对不上，采用之后还会列着。点一下去看原文：`}
+          查了 {checked.length} 章，{notes.length === 0 ? "没有找到对不上的地方。" : `有 ${notes.length} 处可能对不上，采用后仍会保留。点一下，查看原文：`}
         </p>
       )}
       {notes.length > 0 && <Notes notes={notes} onSee={(note) => onSee(comparison.into, note)} />}

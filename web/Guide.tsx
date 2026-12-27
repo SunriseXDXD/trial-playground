@@ -43,7 +43,7 @@ type Props = {
 };
 
 /** 哪种推法什么时候有用 */
-const WHEN: Record<PushKind, string> = { ask: "答案还笼统", limit: "可能性太多", whatif: "走进死路" };
+const WHEN: Record<PushKind, string> = { ask: "答案太笼统", limit: "选择太多", whatif: "走不通了" };
 
 type WritingProps = { label: string; hint: string; value: string; least: number; most: number; done: string; onChange: (text: string) => void; onDone: () => void; onCancel: () => void };
 
@@ -76,7 +76,7 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
   const finding = status.kind === "finding";
   const current = questions.filter((q) => !q.earlier);
   const earlier = questions.filter((q) => q.earlier);
-  const titleOf = (id: string) => chapters.find((c) => c.id === id)?.title ?? "已经不在稿子里的一章";
+  const titleOf = (id: string) => chapters.find((c) => c.id === id)?.title ?? "已不在稿子里的章节";
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
     if (aim) list.current?.querySelector(`[data-id="${aim.id}"]`)?.scrollIntoView({ block: "start" });
@@ -84,7 +84,7 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
 
   const answering = ({ id, answer }: AskedQuestion) => (
     <Writing
-      label="先写你自己的答案，一句话就好"
+      label="写下你的答案，一句话就好"
       hint={`至少 ${MIN_ANSWER_CHARS} 个字`}
       value={drafts[id]!}
       least={MIN_ANSWER_CHARS}
@@ -118,8 +118,8 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
           </ul>
         )}
         {left > 0 && (
-          <div role="group" aria-label={`推我一把，还能推 ${left} 次`} className="kinds">
-            <span className="hint">推我一把，还能推 {left} 次</span>
+          <div role="group" aria-label={`推我一把，还剩 ${left} 次`} className="kinds">
+            <span className="hint">推我一把，还剩 {left} 次</span>
             {(Object.keys(PUSH_NAMES) as PushKind[]).map((kind) => (
               <button key={kind} type="button" disabled={mine?.kind === "finding"} onClick={() => on.onPush(id, kind)}>
                 {PUSH_NAMES[kind]}
@@ -136,7 +136,7 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
         </button>
         {grown.length > 0 && (
           <p className="grown">
-            <span className="hint">已经开了</span>
+            <span className="hint">已开的枝条</span>
             {grown.map((b) => (
               <button key={b.id} type="button" className="quiet own" onClick={() => on.onOpen(b.id)}>
                 {b.title}
@@ -204,7 +204,7 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
       ) : (
         <Writing
           label="写下你自己的问题"
-          hint="之后一样先答一句"
+          hint="接下来，先答一句"
           value={drafts[OWN]}
           least={1}
           most={MAX_OWN_QUESTION}
@@ -234,7 +234,7 @@ export function Guide({ chapters, questions, branches, drafts, focusId, aim, sco
       {droppedNote && <p className="hint">{droppedNote}</p>}
       {earlier.length > 0 && (
         <details>
-          <summary>以前没答的和跳过的（{earlier.length}）</summary>
+          <summary>没答的和跳过的（{earlier.length}）</summary>
           <ol className="questions">{earlier.map(show)}</ol>
         </details>
       )}

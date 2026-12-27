@@ -30,7 +30,7 @@ export function Consent({ destination, model, scope, calls, onAgree, onRefuse }:
       <p>
         {scope}会发给 {destination}，由模型 {model} 阅读。
       </p>
-      <p>{calls}。如果收费，由密钥的主人支付。同意之后，在刷新或关闭页面之前不再询问。</p>
+      <p>{calls}。如有费用，由密钥的主人支付。同意后，刷新或关闭页面前不再询问。</p>
       <div className="actions">
         <button type="button" className="button primary" onClick={onAgree}>
           同意并发送
@@ -74,12 +74,12 @@ export function FirstRead({ bookName, chapters, chars, settings, picker, onAgree
 
   return (
     <Dialog title="整理一份故事资料？" onClose={onRefuse}>
-      <p>AI 会把《{bookName}》从头读一遍，记下人物、每章的情节和伏笔，放在右边的“故事资料”里。你可以随时改。</p>
+      <p>AI 会通读《{bookName}》，整理出人物、每章的情节和伏笔，放在右边的“故事资料”里。随时可以修改。</p>
       {picker}
       {target && (
         <p>
-          {chapters} 章共 {chars} 字，会发给 {target.destination}，由模型 {target.model} 阅读。大约调用 {chapters > 1 ? chapters + 1 : 1}{" "}
-          次，如果收费，由密钥的主人支付。
+          共 {chapters} 章、{chars} 字，会发给 {target.destination}，由模型 {target.model} 阅读。大约调用 {chapters > 1 ? chapters + 1 : 1}{" "}
+          次。如有费用，由密钥的主人支付。
         </p>
       )}
       {problem && <p role="alert">{problem}</p>}
@@ -139,7 +139,7 @@ export function Preview({ bookName, chapters: found, onDone, onClose }: PreviewP
   const [chapters, setChapters] = useState(found);
   return (
     <Dialog title={`《${bookName}》分成了 ${chapters.length} 章`} onClose={onClose}>
-      <p>{found.length > 1 ? "章名可以直接改。分错的，可以并到上一章。" : "没有认出章名，整篇算一章。打开之后，可以在正文里分章。"}</p>
+      <p>{found.length > 1 ? "章名可以直接改。分错了，就并到上一章。" : "没有找到章名，整篇算作一章。打开后，可以在正文里分章。"}</p>
       <ol className="preview">
         {chapters.map((chapter, i) => (
           <li key={chapter.id}>
@@ -178,25 +178,25 @@ type ConflictProps = { bookName: string; onUpdate: () => void; onCopy: () => voi
 export function Conflict({ bookName, onUpdate, onCopy, onKeep, onClose }: ConflictProps) {
   return (
     <Dialog title={`《${bookName}》已经在这里了`} onClose={onClose}>
-      <p>文件里的内容和这里的不一样。可能是你在这里接着写过，也可能是文件更新了。</p>
+      <p>文件和这里的稿子不一样。用哪一份？</p>
       <ul className="choices">
         <li>
           <button type="button" className="button primary" onClick={onKeep}>
             打开这里的
           </button>
-          <p>接着上次写，不用这个文件。</p>
+          <p>接着上次写，不使用这个文件。</p>
         </li>
         <li>
           <button type="button" className="button" onClick={onUpdate}>
             用文件更新主稿
           </button>
-          <p>主稿换成文件里的内容，在这里写的也会换掉。现在的主稿会先存档，随时能恢复；枝条和你改过的故事资料都不变。</p>
+          <p>用文件的内容替换主稿，包括你在这里写的。现在的主稿会先存档，随时可以恢复。枝条和你改过的故事资料不变。</p>
         </li>
         <li>
           <button type="button" className="button" onClick={onCopy}>
             另存为一本新书
           </button>
-          <p>两本都留着，资料分开整理。</p>
+          <p>两本都保留，故事资料分开整理。</p>
         </li>
       </ul>
     </Dialog>
@@ -216,7 +216,7 @@ type ExportProps = { name: string; onDone: (format: "docx" | "txt") => void; onC
 export function Export({ name, onDone, onClose }: ExportProps) {
   return (
     <Dialog title={`导出${name}`} onClose={onClose}>
-      <p>只有章名和正文，没有问题、提示和故事资料。</p>
+      <p>只导出章名和正文。</p>
       <div className="actions">
         <button type="button" className="button primary" onClick={() => onDone("docx")}>
           导出 Word
@@ -238,10 +238,11 @@ export function Archives({ archives, folder, busy, onRestore, onClose }: Archive
   return (
     <Dialog title="存档" onClose={onClose}>
       <p>
-        写的字随写随存，这里是可以回去的几个时刻。换枝条、调整章节、采用枝条或改法之前会自动存档，一直写时每 10 分钟也存一次。想马上存一份，按{" "}
-        {/Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl"}+S。
+        选一次存档，回到当时的样子。现在的稿子也会保留。
       </p>
-      <p>恢复到以前的样子时，现在的也会留着。</p>
+      <p className="hint">
+        写作时每 10 分钟自动存档，换枝条、调整章节、采用之前也会。按 {/Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl"}+S 立即存档。
+      </p>
       <ol className="archives">
         {archives.map(({ id, at, message }, i) => (
           <li key={id}>
@@ -257,7 +258,7 @@ export function Archives({ archives, folder, busy, onRestore, onClose }: Archive
           </li>
         ))}
       </ol>
-      <p className="hint">存在这台电脑的 {folder}</p>
+      <p className="hint">保存在这台电脑的 {folder}</p>
       <div className="actions">
         <button type="button" className="button" onClick={onClose}>
           关闭
