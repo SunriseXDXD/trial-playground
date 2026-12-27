@@ -95,3 +95,10 @@ describe("Claude 服务商", () => {
     await expect(anthropicProvider({ model: "m", client }).send(request)).rejects.toThrow(/连不上/);
   });
 });
+
+test("Haiku 没有自动换模型的功能，不带那一项，否则接口会拒绝", async () => {
+  const { client, sent } = clientReplying(streamed("{}"));
+  await anthropicProvider({ model: "claude-haiku-5-5", client }).send(request);
+  await anthropicProvider({ model: "claude-opus-5-6", client }).send(request);
+  expect(sent.map(({ body }) => "fallbacks" in body)).toEqual([false, true]);
+});

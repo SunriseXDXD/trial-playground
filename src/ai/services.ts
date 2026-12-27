@@ -1,4 +1,4 @@
-import { DEFAULT_MODEL } from "../config.ts";
+import { DEFAULT_MODEL, READING_MODEL } from "../config.ts";
 import { UsageError } from "../errors.ts";
 import { anthropicProvider } from "./anthropic.ts";
 import type { Provider } from "./complete.ts";
@@ -42,14 +42,18 @@ function parseAddress(address: string): { baseURL: string; local: boolean } {
   return { baseURL: address, local };
 }
 
+/** 要做的事：找问题和改原句用最好的模型，逐章整理资料用便宜的。只有 Claude 会分开选 */
+export type Purpose = "think" | "read";
+
 /** 按选项决定稿子发给哪家、用哪个模型。选项不对或没有密钥时直接说明，不会发送任何内容 */
 export function chooseService(
   { service, model, baseURL }: ServiceOptions,
   env: NodeJS.ProcessEnv = process.env,
+  purpose: Purpose = "think",
 ): { provider: Provider; model: string } {
   if (service === "claude" || (!service && !baseURL)) {
     if (baseURL) throw new UsageError("--base-url 不能和 --service claude 一起用。");
-    const chosen = model ?? DEFAULT_MODEL;
+    const chosen = model ?? (purpose === "read" ? READING_MODEL : DEFAULT_MODEL);
     return { provider: anthropicProvider({ model: chosen }), model: chosen };
   }
 

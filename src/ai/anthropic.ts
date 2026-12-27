@@ -15,6 +15,8 @@ function explain(error: unknown): AiError {
 
 /** 密钥由 SDK 从环境变量或 `ant auth login` 的登录信息里读取，这里不经手 */
 export function anthropicProvider({ model, client = new Anthropic() }: { model: string; client?: Anthropic }): Provider {
+  // 小说里的犯罪、暴力情节可能被安全检查误拦；被拦时由 Anthropic 换自家另一个模型回答。Haiku 没有这项功能
+  const retry = model.startsWith("claude-haiku") ? {} : { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const };
   return {
     destination: `Anthropic（${new URL(client.baseURL).host}）`,
     async send({ system, user, schema }) {
@@ -26,9 +28,7 @@ export function anthropicProvider({ model, client = new Anthropic() }: { model: 
           system,
           messages: [{ role: "user", content: user }],
           output_config: { effort: "high", format: { type, schema: jsonSchema } },
-          // 小说里的犯罪、暴力情节可能被安全检查误拦；被拦时由 Anthropic 换自家另一个模型回答
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
+          ...retry,
         })
         .finalMessage()
         .catch((error: unknown) => {
