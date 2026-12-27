@@ -1,10 +1,11 @@
-import { type ReactNode, useContext, useState } from "react";
+import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { ALIVE_CHARS, MAIN, MAX_BRANCH_NAME, MAX_SEEDS } from "../src/config.ts";
 import type { Chapter } from "../src/text.ts";
-import type { BranchView, Question, Why } from "../src/tree.ts";
+import type { BranchView, Idea, Question, Why } from "../src/tree.ts";
 import { Dialog, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
-import { isWithered, pathTo } from "./passages.ts";
+import type { Status } from "./Guide.tsx";
+import { isWithered, openIdeas, pathTo } from "./passages.ts";
 import { Readers } from "./Reading.tsx";
 import { PutAway, whyOf } from "./Why.tsx";
 
@@ -63,16 +64,20 @@ export function Path({ branch, branches, questions, onTree, onOpen, onQuestion, 
   );
 }
 
-/** 在枝条上写的时候，一直看得见自己当时的答案，和选中的那句提示。太长时只露一行，点一下看全 */
-export function Aim({ answer, hint }: { answer: string; hint: string | null }) {
+/** 在枝条上写的时候，一直看得见自己当时的答案，和选中的那句提示；从灵感开的枝，看得见那条灵感。太长时只露一行，点一下看全 */
+export function Aim({ answer, hint }: { answer: string | null; hint: string | null }) {
   const [open, setOpen] = useState(false);
   return (
     <button type="button" className="aim" aria-expanded={open} title={open ? "收起" : "看全"} onClick={() => setOpen(!open)}>
-      <span>你的答案</span>
-      <span className="own">{answer}</span>
+      {answer && (
+        <>
+          <span>你的答案</span>
+          <span className="own">{answer}</span>
+        </>
+      )}
       {hint && (
         <>
-          <span>提示</span>
+          <span>{answer === null ? "灵感" : "提示"}</span>
           <span>{hint}</span>
         </>
       )}
@@ -84,7 +89,16 @@ type TreeProps = {
   branch: string;
   branches: BranchView[];
   questions: Question[];
+  ideas: Idea[];
   chapters: Chapter[];
+  /** 要灵感时会读哪几章，和要得怎么样了 */
+  scope: { text: string; tooLong: boolean };
+  status: Status;
+  onInspire: () => void;
+  /** 从这条灵感开枝 */
+  onIdea: (idea: Idea) => void;
+  onSource: (idea: Idea) => void;
+  onSkipIdea: (ideaId: string) => void;
   onOpen: (branch: string) => void;
   onQuestion: (question: Question) => void;
   /** 去比较长在 parentId 下面的枝条，先看 first 这一条 */
@@ -94,9 +108,18 @@ type TreeProps = {
   onUnpark: (branch: string) => void;
 };
 
-/** 树页：主稿、问题和所有枝条。点枝条就打开它；点问题去比较它下面的枝条，还没有枝条的回到提它的地方 */
-export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion, onConverge, onExport, onPark, onUnpark }: TreeProps) {
+/** 树页：主稿、问题和所有枝条。点枝条就打开它；点问题去比较它下面的枝条，还没有枝条的回到提它的地方。灵感用虚线挂着，点了才开枝 */
+export function Tree({ branch, branches, questions, ideas, chapters, scope, status, onOpen, onQuestion, onConverge, onExport, onPark, onUnpark, ...on }: TreeProps) {
   const [parking, setParking] = useState<BranchView | null>(null);
+  // 新的灵感可能挂在很下面，翻到那里
+  const page = useRef<HTMLElement>(null);
+  const latest = ideas.at(-1)?.createdAt;
+  const seen = useRef(latest);
+  useEffect(() => {
+    if (latest === seen.current) return;
+    seen.current = latest;
+    [...page.current!.querySelectorAll(`[data-at="${latest}"]`)].at(-1)?.scrollIntoView({ block: "nearest" });
+  }, [latest]);
   const { readings } = useContext(Readers);
   const heard = (id: string) => {
     const count = readings.filter((r) => r.branchId === id).length;
@@ -150,11 +173,41 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
       </li>
     );
   };
+  /** 一条灵感。还没开枝，所以用虚线连着 */
+  const twig = (idea: Idea) => {
+    const { id, text, quote, status, createdAt } = idea;
+    return (
+      <li key={id} className="idea" data-at={createdAt}>
+        <div className="limb">
+          <div className="open" onClick={() => on.onIdea(idea)}>
+            <strong>{text}</strong>
+            <span>
+              {status === "skipped" && "跳过了。"}出处：{titleOf(quote.chapterId)}「{quote.text}」
+            </span>
+          </div>
+          <div className="limb-tools">
+            <button type="button" className="quiet" aria-label={`开枝试写：${text}`} onClick={() => on.onIdea(idea)}>
+              开枝试写
+            </button>
+            <button type="button" className="quiet" aria-label={`看出处：${text}`} onClick={() => on.onSource(idea)}>
+              看出处
+            </button>
+            {status === "open" && (
+              <button type="button" className="quiet" aria-label={`跳过：${text}`} onClick={() => on.onSkipIdea(id)}>
+                跳过
+              </button>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  };
   const under = (parentId: string) => {
     // 只问过、没答也没开枝的问题不放在树上，免得看不清
     const asked = questions.filter((q) => q.parentId === parentId && (q.answer !== null || q.type === "own"));
     const all = branches.filter((b) => b.parentId === parentId);
-    if (asked.length + all.length === 0) return null;
+    const { fresh, earlier } = openIdeas(ideas, parentId);
+    if (asked.length + all.length + fresh.length + earlier.length === 0) return null;
     const withered = all.filter((b) => isWithered([...branches, ...questions], b.id, branch));
     const grown = all.filter((b) => !withered.includes(b));
     return (
@@ -190,12 +243,30 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
             </details>
           </li>
         )}
+        {fresh.map(twig)}
+        {earlier.length > 0 && (
+          <li className="idea">
+            <details className="withered">
+              <summary>以前的灵感（{earlier.length}）</summary>
+              <ul>{earlier.map(twig)}</ul>
+            </details>
+          </li>
+        )}
       </ul>
     );
   };
   return (
-    <main className="manuscript tree" aria-label="树">
+    <main ref={page} className="manuscript tree" aria-label="树">
       <article>
+        <div className="inspire">
+          <button type="button" className="button primary" disabled={status.kind === "finding" || scope.tooLong} onClick={on.onInspire}>
+            点我获取灵感
+          </button>
+          <p className="hint">{scope.text}</p>
+          <div role="status" className="status" data-kind={status.kind}>
+            {status.text && <p>{status.text}</p>}
+          </div>
+        </div>
         {row(
           MAIN,
           "主稿",
@@ -204,7 +275,7 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
           </>,
         )}
         {under(MAIN)}
-        {branches.length === 0 && (
+        {branches.length + ideas.length === 0 && (
           <p className="hint">还没有枝条。遇到拿不准的情节，点上方的「开枝试写」。主稿不变。</p>
         )}
       </article>
@@ -269,11 +340,12 @@ export function Full({ seeds, onOpen, onPark, onClose }: FullProps) {
   );
 }
 
-type ForkProps = { from: string; chapter: string; question: Question | null; onDone: (title: string, hint?: string) => void; onClose: () => void };
+type ForkProps = { from: string; chapter: string | undefined; question: Question | null; idea: Idea | null; onDone: (title: string, hint?: string) => void; onClose: () => void };
 
-/** 开枝试写。从问题开的，名字先用作者的答案，提示可以选一句带着 */
-export function Fork({ from, chapter, question, onDone, onClose }: ForkProps) {
-  const name = [...(question?.answer ?? "").replace(/\s+/g, " ")].slice(0, MAX_BRANCH_NAME).join("");
+/** 开枝试写。从问题开的，名字先用作者的答案，提示可以选一句带着；从灵感开的，名字先用它的第一句 */
+export function Fork({ from, chapter, question, idea, onDone, onClose }: ForkProps) {
+  const start = idea?.text.split(/[。！？]/)[0] ?? question?.answer ?? "";
+  const name = [...start.replace(/\s+/g, " ")].slice(0, MAX_BRANCH_NAME).join("");
   const pushes = question?.pushes ?? [];
   return (
     <Dialog title="开枝试写" onClose={onClose}>
@@ -286,8 +358,13 @@ export function Fork({ from, chapter, question, onDone, onClose }: ForkProps) {
         }}
       >
         <p>
-          从{from}分出一条枝，接着写「{chapter}」。{from}不变，随时可以切换回来。
+          从{from}分出一条枝{chapter && `，接着写「${chapter}」`}。{from}不变，随时可以切换回来。
         </p>
+        {idea && (
+          <p>
+            <span className="hint">灵感</span> {idea.text}
+          </p>
+        )}
         <label className="field">
           <span>想试什么？写一句话，作为枝条的名字</span>
           <input
@@ -302,6 +379,7 @@ export function Fork({ from, chapter, question, onDone, onClose }: ForkProps) {
             onFocus={({ target }) => target.select()}
           />
         </label>
+        {idea && <p className="hint">写作时，上方会显示这条灵感。</p>}
         {pushes.length > 0 && (
           <fieldset className="hints">
             <legend className="hint">写作时，上方会显示你的答案。再带上哪句提示？</legend>

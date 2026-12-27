@@ -879,6 +879,34 @@ a.button {
 .withered summary {
   padding: 14px 16px 6px;
 }
+/* 灵感还没长成枝条：连着它的线是虚线，字用楷体 */
+.tree .idea::before {
+  mask: repeating-linear-gradient(135deg, #000 0 5px, transparent 5px 9px); /* 斜着切，竖的横的都断得开 */
+}
+.tree .idea:not(:last-child)::after,
+.tree li:has(+ .idea)::after {
+  top: 20px; /* 从拐弯的地方接着画，两段虚线不重叠 */
+  mask: repeating-linear-gradient(#000 0 7px, transparent 7px 13px);
+}
+.idea .limb .open {
+  flex-basis: 100%;
+}
+.idea .limb strong {
+  font: 400 18px/1.6 var(--tool);
+}
+.inspire {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 18px;
+  padding: 0 16px 20px;
+}
+.inspire .hint {
+  padding: 0;
+}
+.inspire .status {
+  grid-column: 1 / -1;
+}
 
 /* 收拢：枝条并排，每条是一块蓝玻璃，同一章左右对齐 */
 .desk[data-page="converge"] {
@@ -2032,6 +2060,7 @@ summary {
     position: relative;
     inset: auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr); /* 枝条名字再长，也不撑宽页面 */
     gap: var(--gap);
     min-height: 100vh;
     padding: var(--gap);

@@ -62,6 +62,9 @@ export const findQuestions = (id: string, branch: string, chapterId: string, ai:
   call<{ view: BookView; droppedNote: string }>(pathOf(id, "/questions"), { branch, chapterId, ...ai });
 export const askOwn = (id: string, branch: string, chapterId: string, question: string) => on(id, "/questions/own", { branch, chapterId, question });
 export const answerQuestion = (id: string, questionId: string, answer: string) => on(id, "/questions/answer", { questionId, answer });
+/** 要几条灵感，读到 chapterId 这一章为止 */
+export const inspire = (id: string, branch: string, chapterId: string, ai: Ai) => on(id, "/ideas", { branch, chapterId, ...ai });
+export const skipIdea = (id: string, ideaId: string) => on(id, "/ideas/skip", { ideaId });
 export const skipQuestion = (id: string, questionId: string) => on(id, "/questions/skip", { questionId });
 export const pushQuestion = (id: string, questionId: string, kind: PushKind, ai: Ai) => on(id, "/questions/push", { questionId, kind, ...ai });
 export const readChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/read", { chapterId, ...ai });

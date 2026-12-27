@@ -219,7 +219,7 @@ function Pane({ branch, group, compared: { comparison, problem }, rows, missing,
         )}
         {hint && (
           <p>
-            <span className="hint">提示</span> {hint}
+            <span className="hint">{answer === null ? "灵感" : "提示"}</span> {hint}
           </p>
         )}
         {problem && <p role="alert">{problem}</p>}

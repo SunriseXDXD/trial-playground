@@ -7,7 +7,7 @@ import type { SettingsView } from "../src/server/server.ts";
 import type { Purpose } from "../src/settings.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars } from "../src/text.ts";
-import type { PushKind, Question, Reading } from "../src/tree.ts";
+import type { Idea, PushKind, Question, Reading } from "../src/tree.ts";
 import * as api from "./api.ts";
 import { Aim, Fork, Full, growth, Path, Tree } from "./Branches.tsx";
 import { Converge } from "./Converge.tsx";
@@ -62,6 +62,7 @@ type Props = {
 const TABS = ["引导", "故事资料"] as const;
 const IDLE: Status = { kind: "idle", text: "" };
 const AT_ONCE = 3; // 整理和检查时，同时读几章
+const ONE_CALL = "调用 1 次，格式不对时重试 1 次";
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const note = (text: string): Status => ({ kind: "note", text });
 const problemOf = (error: unknown): Status => ({ kind: "problem", text: messageOf(error) });
@@ -106,6 +107,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const [beginner, setBeginner] = useStored(localStorage, "beginner", true);
   const [guideStatus, setGuideStatus] = useState(IDLE);
   const [storyStatus, setStoryStatus] = useState(IDLE);
+  const [ideaStatus, setIdeaStatus] = useState(IDLE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -119,8 +121,8 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const [page, setPage] = useState<"text" | "tree" | "converge">("text");
   /** 收拢页比较长在哪里的枝条，先看哪一条 */
   const [converging, setConverging] = useState<{ parentId: string; first: string | null } | null>(null);
-  /** 正在开枝：从哪个问题开，或者直接开 */
-  const [forking, setForking] = useState<{ question: Question | null } | null>(null);
+  /** 正在开枝：从哪个问题、哪条灵感开，或者直接开 */
+  const [forking, setForking] = useState<{ question?: Question; idea?: Idea } | null>(null);
   const [droppedNote, setDroppedNote] = useState("");
   const [pushing, setPushing] = useState<{ id: string; status: Status } | null>(null);
   const [aim, setAim] = useState<{ id: string; at: number } | null>(null);
@@ -205,7 +207,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   }, [learned]);
 
   const finding = guideStatus.kind === "finding";
-  const busy = finding || progress !== null;
+  const busy = finding || ideaStatus.kind === "finding" || progress !== null;
 
   // 换了文件或恢复了存档之后，原来看的那一章可能不在了
   const exists = (chapterId: string) => chapters.some((c) => c.id === chapterId);
@@ -216,6 +218,8 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     const fresh = view.story.plots.filter((p) => p.read && !view.stale.includes(p.chapterId)).map((p) => p.chapterId);
     return describeScope(upToHere, { fresh: new Set(fresh), story: view.story });
   }, [upToHere, view.story, view.stale]);
+  /** 征得同意时说的：会发出去哪几章 */
+  const sending = scope.text.replace(/^会读|。.*$/g, "");
   const drafts = work.drafts ?? {}; // 以前的版本没有这一项
   const questions = useMemo(
     () => toAsked(view.questions, view.branch).map((q) => ({ ...q, quotes: q.quotes.map((quote) => place(chapters, quote) ?? quote) })),
@@ -293,6 +297,21 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
       setGuideStatus(note(fresh === 0 ? none : `找到 ${fresh} 个问题。${elsewhere || "挑一个，先答一句。"}`));
     } catch (error) {
       setGuideStatus(problemOf(error));
+    }
+  };
+
+  const inspire = async (ai: api.Ai) => {
+    setIdeaStatus({ kind: "finding", text: "正在读稿子，大约一两分钟。你可以继续写。" });
+    try {
+      await saver.flush();
+      const { branch, ideas: old } = latest.current;
+      const next = await api.inspire(id, branch, readToId, ai);
+      show(next);
+      count(next.calls);
+      const fresh = next.ideas.length - old.length;
+      setIdeaStatus(note(fresh > 0 ? `想到 ${fresh} 种，用虚线挂在${nameOf(branch)}下面。点一种，就能开枝去写。` : "这次没想到合适的。可以再点一次，或者换一章试试。"));
+    } catch (error) {
+      setIdeaStatus(problemOf(error));
     }
   };
 
@@ -396,6 +415,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     if (!(await act(work))) return false;
     // 「找到 3 个问题」说的是刚才那条枝
     setGuideStatus((status) => (status.kind === "finding" ? status : IDLE));
+    setIdeaStatus((status) => (status.kind === "finding" ? status : IDLE));
     setDroppedNote("");
     return true;
   };
@@ -425,6 +445,13 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     setOpen(true);
     setAim({ id: questionId, at: Date.now() });
   };
+  /** 看一句原文。它在别的枝条上时，先换过去 */
+  const seeQuote = async (branch: string, focusId: string, quote: LocatedQuote) => {
+    if (branch !== view.branch && !(await switchTo(() => api.openBranch(id, branch)))) return;
+    const now = place(latest.current.chapters, quote) ?? quote; // 章节拆过以后，这句可能在别的章里
+    setWork((w) => ({ ...w, currentId: now.chapterId }));
+    jump(focusId, now);
+  };
   const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
   const download = (branch: string, format: "docx" | "txt") =>
     saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch, format), download: "" }).click(), tell);
@@ -444,7 +471,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
   const glyphs = backdropOf(current.title, id);
   const onBranch = view.branches.find((b) => b.id === view.branch);
-  const pinned = page === "text" && onBranch?.answer != null ? { answer: onBranch.answer, hint: onBranch.hint } : null;
+  const pinned = page === "text" && onBranch && (onBranch.answer ?? onBranch.hint) !== null ? { answer: onBranch.answer, hint: onBranch.hint } : null;
   const seeds = view.branches.filter((b) => b.status === "seed");
 
   const readers = {
@@ -455,7 +482,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
 
   return (
     <Readers value={readers}>
-      <div className="desk" data-guide={open} data-page={page} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
+      <div className="desk" data-guide={open} data-page={page} data-aim={pinned ? (pinned.answer && pinned.hint ? 2 : 1) : undefined}>
         <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as CSSProperties}>
           {glyphs}
         </div>
@@ -475,6 +502,13 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
             branch={view.branch}
             branches={view.branches}
             questions={view.questions}
+            ideas={view.ideas}
+            scope={scope}
+            status={ideaStatus}
+            onInspire={() => withConsent("think", `${sending}${view.branches.length > 0 ? "和枝条的名字" : ""}`, ONE_CALL, setIdeaStatus, inspire)}
+            onIdea={(idea) => setForking({ idea })}
+            onSource={(idea) => seeQuote(idea.parentId, `idea:${idea.id}`, idea.quote)}
+            onSkipIdea={(ideaId) => act(() => api.skipIdea(id, ideaId))}
             onOpen={openBranch}
             onQuestion={seeQuestion}
             onConverge={converge}
@@ -489,11 +523,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
             {...converging}
             onOpen={openBranch}
             onQuestion={seeQuestion}
-            onSee={async (into, { chapterId, quote }) => {
-              if (into !== view.branch && !(await switchTo(() => api.openBranch(id, into)))) return;
-              setWork((w) => ({ ...w, currentId: chapterId }));
-              jump(`impact:${chapterId}:${quote.start}`, { chapterId, ...quote });
-            }}
+            onSee={(into, { chapterId, quote }) => seeQuote(into, `impact:${chapterId}:${quote.start}`, { chapterId, ...quote })}
             onPut={(branch, as, why) => act(() => (as === "dead" ? api.witherBranch : api.parkBranch)(id, branch, why))}
             onRestore={(branch) => act(() => api.unparkBranch(id, branch))}
             onAdopt={(adopting) => switchTo(() => api.adoptBranch(id, adopting))}
@@ -509,7 +539,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
           onTree={page === "tree"}
           onOpen={openBranch}
           onQuestion={seeQuestion}
-          onFork={() => setForking({ question: null })}
+          onFork={() => setForking({})}
           onShowTree={() => setPage(page === "tree" ? "text" : "tree")}
         />
         {pinned && <Aim key={view.branch} {...pinned} />}
@@ -555,9 +585,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                   branches={view.branches}
                   focusId={focus?.id ?? null}
                   status={guideStatus}
-                  onFind={() =>
-                    withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，格式不对时重试 1 次", setGuideStatus, find)
-                  }
+                  onFind={() => withConsent("think", sending, ONE_CALL, setGuideStatus, find)}
                   onFocus={jump}
                   onDraft={draft}
                   onOwn={async (question) => {
@@ -681,12 +709,21 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
             />
           ) : (
             <Fork
-              from={nameOf(view.branch)}
-              chapter={current.title}
-              question={forking.question}
-              onDone={(title, hint) => {
+              from={nameOf(forking.idea?.parentId ?? view.branch)}
+              chapter={forking.idea ? chapters.find((c) => c.id === forking.idea!.chapterId)?.title : current.title}
+              question={forking.question ?? null}
+              idea={forking.idea ?? null}
+              onDone={async (title, hint) => {
+                const { question, idea } = forking;
+                const chapterId = idea?.chapterId ?? current.id;
                 setForking(null);
-                goTo(() => api.forkBranch(id, { branch: latest.current.branch, title, chapterId: current.id, questionId: forking.question?.id, hint }));
+                const done = await switchTo(async () => {
+                  // 灵感是在别的枝条上要的，就从那条上开
+                  if (idea && idea.parentId !== latest.current.branch) show(await api.openBranch(id, idea.parentId));
+                  return api.forkBranch(id, { branch: latest.current.branch, title, chapterId, questionId: question?.id, hint, ideaId: idea?.id });
+                });
+                if (done && idea) turnTo(chapterId, "end");
+                else if (done) setPage("text");
               }}
               onClose={() => setForking(null)}
             />
