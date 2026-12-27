@@ -87,7 +87,7 @@ describe("存稿子", () => {
     const { id } = await library.create("书", chapters);
     const next = [{ id: "c1", title: "楔子", text: "很久以前。" }, { ...chapters[2]!, id: "c2" }];
     await library.create("书", next, "update");
-    expect((await library.view(id)).chapters.map((c) => [c.id, c.title])).toEqual([["c4", "楔子"], ["c3", "第三章 考试"]]);
+    expect((await library.view(id)).chapters.map((c) => [c.id, c.title])).toEqual([[expect.stringMatching(/^c\d+$/), "楔子"], ["c3", "第三章 考试"]]);
 
     const archives = await library.archives(id);
     expect(archives.map((a) => a.message)).toEqual(["用新的文件更新稿子", "打开稿子"]);

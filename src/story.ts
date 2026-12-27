@@ -77,7 +77,7 @@ export type Story = {
   threads: Thread[];
   /** 删掉的，随时能放回来 */
   removed: { label: string; undo: Change }[];
-  /** 还没整理过的章节 */
+  /** 还没整理过的章节。空的不算 */
   unread: string[];
 };
 
@@ -233,7 +233,8 @@ export function composeStory(chapters: Chapter[], extracts: Map<string, Extract>
     for (const plot of plots) for (const field of ["happened", "changed"] as const) if (!plot.mine[field]) plot[field] = rename(plot[field]);
     for (const { last } of characters) if (last) last.state = rename(last.state);
   }
-  return { characters, plots, threads, removed, unread: plots.filter((p) => !p.read).map((p) => p.chapterId) };
+  const unread = chapters.filter((c) => !extracts.has(c.id) && c.text.trim() !== "").map((c) => c.id);
+  return { characters, plots, threads, removed, unread };
 }
 
 /** 内容变了，稿子才可能对不上。只换说法、删掉一条、标记伏笔交代了没有，都不影响稿子。改名由程序找，不用问 AI */

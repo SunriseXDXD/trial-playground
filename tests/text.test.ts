@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { countChars, decodeText, isChapterTitle, joinChapters, lastSentence, splitChapters } from "../src/text.ts";
+import { countChars, decodeText, fingerprint, isChapterTitle, joinChapters, lastSentence, nextTitle, splitChapters } from "../src/text.ts";
 
 const fixture = readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url));
 
@@ -103,4 +103,28 @@ describe("并到上一章", () => {
     expect(joinChapters({ ...a, text: "" }, b).text).toBe("二\n　　乙。");
     expect(joinChapters(a, { ...b, title: "", text: "" }).text).toBe("甲。");
   });
+});
+
+describe("下一章叫什么", () => {
+  test.each([
+    ["第一章 信", "第二章"],
+    ["第九章", "第十章"],
+    ["第十九回 夜宴", "第二十回"],
+    ["第九十九章", "第一百章"],
+    ["第一百零九章", "第一百一十章"],
+    ["第一千零九十九章", "第一千一百章"],
+    ["第二〇章", "第二一章"],
+    ["第12章 雾", "第13章"],
+    ["第 3 章", "新的一章"],
+    ["Chapter 9", "Chapter 10"],
+    ["尾声", "新的一章"],
+    ["", "新的一章"],
+  ])("%s 之后是 %s", (last, next) => expect(nextTitle(last)).toBe(next));
+});
+
+test("内容的指纹：一样的才一样", () => {
+  const chapter = { title: "一", text: "甲。" };
+  expect(fingerprint(chapter)).toBe(fingerprint({ ...chapter }));
+  expect(fingerprint({ title: "一甲", text: "。" })).not.toBe(fingerprint(chapter));
+  expect(fingerprint({ title: "一", text: "乙。" })).not.toBe(fingerprint(chapter));
 });

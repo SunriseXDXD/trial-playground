@@ -20,6 +20,8 @@ export const REPEAT_SIMILARITY = 0.6;
 /** 问题里出现这些词，说明它在指导写作，不是在问作者 */
 export const ADVICE_WORDS = ["应该", "建议", "不如", "可以让"];
 
+export const ARCHIVE_EVERY = 10 * 60_000; // 连续写作多久自动存档一次，毫秒
+
 /** 用 Claude 时的默认模型。其他服务商的默认模型在 ai/services.ts */
 export const DEFAULT_MODEL = "claude-opus-5-6";
 /** 整理资料要逐章读完全书，用便宜的模型 */

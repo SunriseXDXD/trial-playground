@@ -36,15 +36,17 @@ function writeFile(path: string, content: string): void {
 
 export const isBook = (book: string) => fs.existsSync(join(manuscript(book), "order.json"));
 
+function parseChapter(id: string, file: string): Chapter {
+  const content = file.replaceAll("\r\n", "\n");
+  const line = content.indexOf("\n");
+  const title = (line < 0 ? content : content.slice(0, line)).replace(/^\uFEFF?#\s*/, "");
+  return { id, title, text: line < 0 ? "" : content.slice(line + 1).replace(/\n$/, "") };
+}
+
 export function readChapters(book: string): Chapter[] {
   const dir = manuscript(book);
   const order = JSON.parse(fs.readFileSync(join(dir, "order.json"), "utf8")) as string[];
-  return order.map((id) => {
-    const content = fs.readFileSync(join(dir, chapterFile(id)), "utf8").replaceAll("\r\n", "\n");
-    const line = content.indexOf("\n");
-    const title = (line < 0 ? content : content.slice(0, line)).replace(/^\uFEFF?#\s*/, "");
-    return { id, title, text: line < 0 ? "" : content.slice(line + 1).replace(/\n$/, "") };
-  });
+  return order.map((id) => parseChapter(id, fs.readFileSync(join(dir, chapterFile(id)), "utf8")));
 }
 
 /** 写正文。只写有变化的章节 */
@@ -63,28 +65,31 @@ export function writeChapters(book: string, chapters: Chapter[]): void {
 /** 存档。没有改动时不产生空存档 */
 export async function archive(book: string, message: string): Promise<void> {
   const at = { fs, dir: manuscript(book) };
-  const isNew = !fs.existsSync(join(at.dir, ".git"));
-  if (isNew) await git.init({ ...at, defaultBranch: "main" });
+  if (!fs.existsSync(join(at.dir, ".git"))) await git.init({ ...at, defaultBranch: "main" });
 
   // 逐个比较内容，不靠文件时间判断：同一秒里换一个字，时间和大小都不变
-  const saved = isNew ? new Map<string, string>() : await savedFiles(book);
-  const files = fs.readdirSync(join(at.dir, "chapters")).filter((name) => name.endsWith(".md"));
-  const changed: string[] = [];
-  for (const filepath of ["order.json", ...files.map((name) => `chapters/${name}`)]) {
-    if (saved.get(filepath) !== blobId(fs.readFileSync(join(at.dir, filepath)))) changed.push(filepath);
-    saved.delete(filepath);
-  }
-  if (changed.length + saved.size === 0) return;
-  if (changed.length > 0) await git.add({ ...at, filepath: changed });
-  for (const filepath of saved.keys()) await git.remove({ ...at, filepath });
-  await git.commit({ ...at, message, author: AUTHOR });
+  const saved = await snapshot(book);
+  const chapters = fs.readdirSync(join(at.dir, "chapters")).filter((name) => name.endsWith(".md"));
+  const files = ["order.json", ...chapters.map((name) => `chapters/${name}`)].map((path) => {
+    const content = fs.readFileSync(join(at.dir, path));
+    return { path, content, oid: blobId(content) };
+  });
+  if (files.length === saved.size && files.every(({ path, oid }) => saved.get(path) === oid)) return;
+  for (const { path, content, oid } of files) if (saved.get(path) !== oid) await git.writeBlob({ ...at, blob: content });
+
+  // 直接用现在的文件拼出这次存档，不经过 git 的暂存区：切换枝条之后它就过时了，用它可能存错
+  const entry = (path: string, oid: string) => ({ mode: "100644", path, oid, type: "blob" as const });
+  const [order, ...rest] = files;
+  const folder = await git.writeTree({ ...at, tree: rest.map(({ path, oid }) => entry(path.slice("chapters/".length), oid)) });
+  const tree = await git.writeTree({ ...at, tree: [{ mode: "040000", path: "chapters", oid: folder, type: "tree" }, entry(order!.path, order!.oid)] });
+  await git.commit({ ...at, message, author: AUTHOR, tree });
 }
 
 /** 和存档里用同一种算法给内容编号，内容一样编号就一样 */
-const blobId = (content: Buffer) => createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+const blobId = (content: Uint8Array) => createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 
-/** 上次存档里有哪些文件，各是什么内容 */
-async function savedFiles(book: string): Promise<Map<string, string>> {
+/** 某次存档里有哪些文件，各是什么内容。还没有存过档时是空的 */
+async function snapshot(book: string, ref = "HEAD"): Promise<Map<string, string>> {
   const at = { fs, dir: manuscript(book) };
   const saved = new Map<string, string>();
   const collect = async (oid: string, prefix: string): Promise<void> => {
@@ -92,8 +97,22 @@ async function savedFiles(book: string): Promise<Map<string, string>> {
       if (type === "tree") await collect(child, `${prefix}${path}/`);
       else saved.set(prefix + path, child);
   };
-  await collect(await git.resolveRef({ ...at, ref: "HEAD" }), "");
+  let oid: string;
+  try {
+    oid = await git.resolveRef({ ...at, ref });
+  } catch (error) {
+    if (error instanceof git.Errors.NotFoundError) return saved;
+    throw error;
+  }
+  await collect(oid, "");
   return saved;
+}
+
+/** 稿子的文件最后是什么时候写的 */
+export function savedAt(book: string): string {
+  const dir = manuscript(book);
+  const files = ["order.json", ...fs.readdirSync(join(dir, "chapters")).map((name) => `chapters/${name}`)];
+  return new Date(Math.max(...files.map((file) => fs.statSync(join(dir, file)).mtimeMs))).toISOString();
 }
 
 export type Archive = { id: string; at: string; message: string };
@@ -107,18 +126,13 @@ export async function listArchives(book: string, depth = 200): Promise<Archive[]
   }));
 }
 
-/** 某次存档里的正文 */
-export async function chaptersAt(book: string, oid: string): Promise<Chapter[]> {
-  const at = { fs, dir: manuscript(book), oid };
-  const read = async (filepath: string) => new TextDecoder().decode((await git.readBlob({ ...at, filepath })).blob);
+/** 某次存档里的正文。ref 是存档的编号，或者一条线的名字 */
+export async function chaptersAt(book: string, ref: string): Promise<Chapter[]> {
+  const at = { fs, dir: manuscript(book) };
+  const files = await snapshot(book, ref);
+  const read = async (path: string) => new TextDecoder().decode((await git.readBlob({ ...at, oid: files.get(path)! })).blob);
   const order = JSON.parse(await read("order.json")) as string[];
-  return Promise.all(
-    order.map(async (id) => {
-      const content = await read(chapterFile(id));
-      const line = content.indexOf("\n");
-      return { id, title: content.slice(0, line).replace(/^\uFEFF?#\s*/, ""), text: content.slice(line + 1).replace(/\r?\n$/, "").replaceAll("\r\n", "\n") };
-    }),
-  );
+  return Promise.all(order.map(async (id) => parseChapter(id, await read(chapterFile(id)))));
 }
 
 /** 读一份资料。没有就用 initial；读得出但内容坏了，要说清楚是哪个文件，不能悄悄当成没有 */

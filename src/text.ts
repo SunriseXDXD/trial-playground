@@ -64,3 +64,49 @@ export const joinChapters = (before: Chapter, after: Chapter): Chapter => ({
   ...before,
   text: [before.text.trimEnd(), [after.title, after.text].filter(Boolean).join("\n")].filter(Boolean).join("\n\n"),
 });
+
+const DIGITS = "零一二三四五六七八九";
+const UNITS = ["", "十", "百", "千"];
+
+function readNumber(text: string): number {
+  const digit = (c: string) => DIGITS.indexOf(c.replace("〇", "零").replace("两", "二"));
+  if (!/[十百千]/.test(text)) return Number([...text].map(digit).join(""));
+  let total = 0;
+  let pending = 1; // “十二”前面省略了“一”
+  for (const c of text) {
+    const unit = UNITS.indexOf(c, 1);
+    if (unit < 0) pending = digit(c);
+    else [total, pending] = [total + pending * 10 ** unit, 0];
+  }
+  return total + pending;
+}
+function writeNumber(n: number): string {
+  const digits = [...String(n)].map(Number);
+  const text = digits.map((d, i) => (d === 0 ? "零" : DIGITS[d]! + UNITS[digits.length - 1 - i])).join("");
+  return text.replace(/零+/g, "零").replace(/零$/, "").replace(/^一十/, "十");
+}
+
+export const NEW_TITLE = "新的一章";
+/** 接在后面的一章叫什么：跟着编号往下排，看不出编号就叫“新的一章” */
+export function nextTitle(last: string): string {
+  const [, before, number, after] = last.match(/^\s*(第|Chapter\s+)([零〇一二两三四五六七八九十百千]{1,8}|\d{1,8})([章回节]|$|(?=\s))/i) ?? [];
+  if (number === undefined || (before === "第" && !after)) return NEW_TITLE;
+  const next = /\d/.test(number) ? String(Number(number) + 1) : null;
+  if (next) return before + next + after;
+  const n = readNumber(number) + 1;
+  // “二〇”这样一位一位念的，照样一位一位写
+  const plain = number.length > 1 && !/[十百千]/.test(number);
+  return before + (plain ? [...String(n)].map((d) => (number.includes("〇") && d === "0" ? "〇" : DIGITS[Number(d)])).join("") : writeNumber(n)) + after;
+}
+
+/** 一章内容的指纹。存稿子时用来发现别处也改过这一章 */
+export function fingerprint({ title, text }: Pick<Chapter, "title" | "text">): string {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  const all = `${title}\n${text}`;
+  for (let i = 0; i < all.length; i++) {
+    const code = all.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  return `${all.length}-${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
