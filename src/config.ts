@@ -7,6 +7,13 @@ export const MIN_QUOTE_CHARS = 4;
 export const MAX_QUOTE_CHARS = 80;
 export const MAX_MANUSCRIPT_CHARS = 30_000; // 一次最多发给 AI 多少字正文
 
+export const MAX_CHAPTER_CHARS = 20_000; // 整理资料时，一章超过这么多字就按段落切开
+export const MAX_REVISE_CHAPTERS = 8; // 按资料改稿子时，点一次最多查几章
+export const MAX_SENTENCE_CHARS = 200; // AI 一次最多动多长的一句
+/** AI 改一句话时，最多比作者新写的资料多加几个字。再多就是在写新内容，只指出位置，不显示改法 */
+export const SPARE_CHARS = 8;
+export const MAX_FACT_CHARS = 200; // 一条资料最多写多少字
+
 /** 两个问题的相似度达到多少算重复（0 到 1） */
 export const REPEAT_SIMILARITY = 0.6;
 
@@ -15,3 +22,5 @@ export const ADVICE_WORDS = ["应该", "建议", "不如", "可以让"];
 
 /** 用 Claude 时的默认模型。其他服务商的默认模型在 ai/services.ts */
 export const DEFAULT_MODEL = "claude-opus-5-6";
+/** 整理资料要逐章读完全书，用便宜的模型 */
+export const READING_MODEL = "claude-haiku-5-5";

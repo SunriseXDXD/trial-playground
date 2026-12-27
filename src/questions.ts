@@ -1,31 +1,21 @@
-import {
-  ADVICE_WORDS,
-  MAX_QUESTION_CHARS,
-  MAX_QUESTIONS,
-  MAX_QUOTE_CHARS,
-  MIN_QUOTE_CHARS,
-  REPEAT_SIMILARITY,
-} from "./config.ts";
-import { locateQuote, type Span } from "./quotes.ts";
+import { ADVICE_WORDS, MAX_QUESTION_CHARS, MAX_QUESTIONS, REPEAT_SIMILARITY } from "./config.ts";
+import { checkQuote, type LocatedQuote } from "./quotes.ts";
 import type { GapCandidate, GapType } from "./schema.ts";
-import { type Chapter, countChars } from "./text.ts";
+import type { Chapter } from "./text.ts";
 
-export type LocatedQuote = Span & { chapterId: string; text: string };
 export type CheckedQuestion = { type: GapType; question: string; quotes: LocatedQuote[] };
 
 /** 丢弃的原因：引用对不上、不是合格的问句、带指导语气、问过了 */
 export type DropReason = "quote" | "form" | "advice" | "repeat";
 
-/** 核对引用。返回的文字取自原文，不用 AI 写的那一份，保证显示出来的一定是作者写过的。 */
+/** 有一条引用对不上，整个问题就不要 */
 function locateAll(candidate: GapCandidate, chapters: Chapter[]): LocatedQuote[] | null {
   const located: LocatedQuote[] = [];
   for (const { chapterId, text } of candidate.quotes) {
-    const length = countChars(text);
-    if (length < MIN_QUOTE_CHARS || length > MAX_QUOTE_CHARS) return null;
     const chapter = chapters.find((c) => c.id === chapterId);
-    const span = chapter && locateQuote(chapter.text, text);
-    if (!span) return null;
-    located.push({ chapterId, ...span, text: chapter.text.slice(span.start, span.end) });
+    const quote = chapter && checkQuote(chapter.text, text);
+    if (!quote) return null;
+    located.push({ chapterId, ...quote });
   }
   return located.length > 0 ? located : null;
 }

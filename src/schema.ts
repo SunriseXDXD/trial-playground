@@ -42,3 +42,41 @@ export const GapAnswer = z.object({
   ),
 });
 export type GapCandidate = z.infer<typeof GapAnswer>["items"][number];
+
+/** 读一章：发给 AI 的格式要求 */
+export const ReadChapter = z.object({
+  summary: z.object({ happened: z.string().max(120), changed: z.string().max(80) }),
+  characters: z.array(
+    z.object({
+      name: z.string(),
+      aliases: z.array(z.string()),
+      facts: z.array(z.object({ attr: z.string(), value: z.string(), quote: z.string() })),
+      stateAtEnd: z.string().max(60),
+    }),
+  ),
+  threads: z.array(
+    z.object({ desc: z.string().max(40), action: z.enum(["planted", "mentioned", "resolved"]), quote: z.string() }),
+  ),
+});
+/** 收到时不核对长度，理由同上 */
+export const ReadAnswer = ReadChapter.extend({
+  summary: z.object({ happened: z.string(), changed: z.string() }),
+  characters: z.array(ReadChapter.shape.characters.element.extend({ stateAtEnd: z.string() })),
+  threads: z.array(ReadChapter.shape.threads.element.extend({ desc: z.string() })),
+});
+export type ReadAnswer = z.infer<typeof ReadAnswer>;
+
+/** 归并：refs 形如 "c1#c0"（人物）、"c1#t0"（伏笔） */
+export const MergeAnswer = z.object({
+  characters: z.array(z.object({ name: z.string(), refs: z.array(z.string()) })),
+  threads: z.array(z.object({ desc: z.string(), refs: z.array(z.string()) })),
+});
+export type MergeAnswer = z.infer<typeof MergeAnswer>;
+
+/** 按作者改过的资料改原句。revised 为空：换几个字解决不了，留给作者自己写 */
+export const ReviseAnswer = z.object({
+  items: z.array(
+    z.object({ change: z.number().int(), original: z.string(), revised: z.string().nullable(), reason: z.string() }),
+  ),
+});
+export type Revision = z.infer<typeof ReviseAnswer>["items"][number];
