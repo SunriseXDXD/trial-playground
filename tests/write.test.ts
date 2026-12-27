@@ -164,7 +164,7 @@ describe("增删和调整章节", () => {
     const [, before] = await shelf.library.archives(id);
     expect((await shelf.library.restore(id, before!.id)).chapters[1]!.text).toBe("刚写的，还没存档。");
     const { id: single } = await shelf.library.create("一章", [chapters[0]!]);
-    await expect(shelf.library.arrange(single, "main", { action: "remove", chapterId: "c1" })).rejects.toThrow("最后一章");
+    await expect(shelf.library.arrange(single, "main", { action: "remove", chapterId: "c1" })).rejects.toThrow("只剩这一章");
   });
 
   test("并到上一章再从原处分开，字都还在", async () => {

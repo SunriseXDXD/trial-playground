@@ -68,7 +68,7 @@ export function describeSteps(steps: Step[]): { text: string; cut: boolean } {
 /** AI 的说明不合格时，换成固定的说法。位置有用，不能跟着丢 */
 const PLAIN: Record<ImpactType, string> = {
   conflict: "这里和新的写法可能有矛盾",
-  needs_setup: "这里要成立，前面得先交代",
+  needs_setup: "这里需要前文先交代",
   broken_thread: "这里用到的线索已经改掉了",
 };
 

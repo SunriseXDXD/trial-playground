@@ -82,7 +82,7 @@ describe("双击启动的脚本", () => {
       ),
     );
     expect(code).toBe(1);
-    expect(output).toMatch(/20\.9\.0.*22\.18/s);
+    expect(output).toMatch(/22\.18.*20\.9\.0/s);
     expect(output).toContain("nodejs.org");
   });
 });

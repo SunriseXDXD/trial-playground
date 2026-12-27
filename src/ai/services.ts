@@ -62,17 +62,17 @@ export function listServices(env: NodeJS.ProcessEnv = process.env, saved: SavedK
 
 /** 一家服务商的地址是哪台服务器。填密钥时用来记住它是给谁的 */
 export function hostOf(id: ServiceId, custom: string): string {
-  if (id === "custom" && custom === "") throw new UsageError("先填好地址和模型名称并保存，再填密钥，才知道密钥是给哪家的。");
+  if (id === "custom" && custom === "") throw new UsageError("请先填写并保存地址和模型名称，再填密钥。");
   return new URL(id === "claude" ? CLAUDE : (PRESETS.get(id)?.baseURL ?? custom)).host;
 }
 const isLocal = (address: string) => LOCAL_HOSTS.includes(new URL(address).hostname);
 
 export function parseAddress(address: string): { baseURL: string; local: boolean } {
-  if (!URL.canParse(address)) throw new UsageError(`服务商的地址要写完整，例如 https://api.deepseek.com，现在是：${address}`);
+  if (!URL.canParse(address)) throw new UsageError(`服务商的地址不完整：${address}。完整的写法像这样：https://api.deepseek.com。`);
   const { protocol } = new URL(address);
   const local = isLocal(address);
   if (protocol !== "https:" && !(protocol === "http:" && local))
-    throw new UsageError("地址要用 https 开头，否则稿子和密钥在路上会被别人看到。只有本机地址可以用 http。");
+    throw new UsageError("地址要以 https 开头，稿子和密钥才不会被别人看到。本机地址可以用 http。");
   return { baseURL: address, local };
 }
 

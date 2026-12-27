@@ -144,16 +144,16 @@ export function needSeedRoom(tree: Tree): void {
   const seeds = branchesOf(tree).filter((b) => b.status === "seed");
   if (seeds.length < MAX_SEEDS) return;
   const names = seeds.map((b) => `「${b.title}」`).join("");
-  throw new NotYetError(`已经有 ${seeds.length} 颗种子了：${names}。先把其中一条写满 ${ALIVE_CHARS} 字，或者搁置一条，再开新的。`);
+  throw new NotYetError(`已经有 ${seeds.length} 颗种子了：${names}。把其中一条写满 ${ALIVE_CHARS} 字，或者搁置一条，就能开新的。`);
 }
 
 /** 作者填好的一条试读记录。只认代号，不收联系方式 */
 export function checkReading({ reader, stoppedAt, heroWants, wantsMore, words }: Reply): Reply {
   const [name, ...said] = [reader, stoppedAt, heroWants, words].map((text) => text.trim()) as [string, string, string, string];
-  if (name === "" || name.length > MAX_READER_CHARS) throw new UsageError(`给试读的人写一个代号，最多 ${MAX_READER_CHARS} 个字。`);
+  if (name === "" || name.length > MAX_READER_CHARS) throw new UsageError(`请填写代号，最多 ${MAX_READER_CHARS} 个字。`);
   if (/\d{5,}|@|https?:/i.test(name)) throw new UsageError("只写代号，不要写电话、邮箱或微信号。");
   if (said.every((text) => text === "")) throw new UsageError("至少写下朋友的一句话。");
-  if (said.some((text) => text.length > MAX_READING_CHARS)) throw new UsageError(`每一栏最多 ${MAX_READING_CHARS} 个字，挑要紧的记。`);
+  if (said.some((text) => text.length > MAX_READING_CHARS)) throw new UsageError(`每一栏最多 ${MAX_READING_CHARS} 个字。`);
   return { reader: name, stoppedAt: said[0]!, heroWants: said[1]!, wantsMore, words: said[2]! };
 }
 export type Reply = Pick<Reading, "reader" | "stoppedAt" | "heroWants" | "wantsMore" | "words">;

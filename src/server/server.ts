@@ -97,7 +97,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   const settings = openSettings(config);
   const bySettings = (purpose: Purpose) => {
     const { service, custom, models } = settings.read();
-    if (service === "custom" && custom.baseURL === "") throw new UsageError("还没有填服务商的地址和模型名称。请在「设置」里填好。");
+    if (service === "custom" && custom.baseURL === "") throw new UsageError("还没有填写服务商的地址和模型名称。请在「设置」里填写。");
     const chosen = service === "custom" ? custom : { service, model: models[service]?.[purpose] || undefined };
     return chooseService(chosen, env, purpose, settings.keys());
   };
@@ -113,7 +113,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   /** 作者同意过，才拿得到能发送稿子的服务商 */
   const agreed = ({ agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
     const { provider } = choose(purpose);
-    if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}，还没有得到你的同意，什么都没有发送。`);
+    if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}。还没有得到你的同意，没有发送任何内容。`);
     return provider;
   };
 
@@ -130,7 +130,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
     const { host = "", origin } = request.headers;
     const local = LOCAL_HOSTS.includes(host.replace(/:\d+$/, ""));
     if (!local || (origin !== undefined && origin !== `http://${host}`))
-      return reply.code(403).send({ message: "只接受这个工具自己的页面发来的请求。" });
+      return reply.code(403).send({ message: "这个请求不是从工具的页面发来的，没有处理。" });
   });
 
   server.setErrorHandler((error, _request, reply) => {
@@ -138,9 +138,9 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
     if (error instanceof AiError) return reply.code(502).send({ message: `这次没成功，稿子没有受影响。原因：${error.message}。` });
     if (error instanceof UsageError || error instanceof RangeError) return reply.code(400).send({ message: error.message });
     const status = error instanceof z.ZodError ? 400 : ((error as { statusCode?: number }).statusCode ?? 500);
-    if (status < 500) return reply.code(status).send({ message: "页面发来的内容不对。请刷新页面再试。" });
+    if (status < 500) return reply.code(status).send({ message: "页面出了点问题。请刷新后再试。" });
     console.error(error);
-    return reply.code(500).send({ message: "工具内部出错了，稿子没有受影响。详细原因在命令窗口里。" });
+    return reply.code(500).send({ message: "出错了，稿子没有受影响。详细原因在命令窗口里。" });
   });
 
   // 只问清楚会发给谁，不发送
@@ -154,7 +154,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
     const change = SettingsChange.parse(body);
     if (change.custom) {
       parseAddress(change.custom.baseURL);
-      if (change.custom.model === "") throw new UsageError("还要写明模型名称，名称以服务商的文档为准。");
+      if (change.custom.model === "") throw new UsageError("请填写模型名称，以服务商的文档为准。");
     }
     settings.change(change);
     return present();
@@ -182,7 +182,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   });
   server.post("/api/settings/books", async ({ body }) => {
     const { folder, bring } = z.object({ folder: z.string(), bring: z.boolean() }).parse(body);
-    if (fixed) throw new UsageError("现在的位置是用环境变量 TRIAL_PLAYGROUND_BOOKS 指定的，要换的话请改它。");
+    if (fixed) throw new UsageError("这个位置由环境变量 TRIAL_PLAYGROUND_BOOKS 指定。要更换，请修改这个变量。");
     const before = library.root;
     const brought = await library.relocate(folder, bring, (books) => settings.change({ books }));
     return { before, brought, settings: present() };
@@ -234,7 +234,7 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);
     const { view, dropped } = await library.ask(params.id, { branch, chapterId }, agreed(ai, "think"));
-    return { view, droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个候选没通过检查，已丢弃：${formatDropped(dropped)}。` : "" };
+    return { view, droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个问题没通过检查，没有显示：${formatDropped(dropped)}。` : "" };
   });
   server.post<Book>("/api/books/:id/questions/push", async ({ params, body }) => {
     const { questionId, kind, ...ai } = WithAi.extend({ questionId: z.string(), kind: PushKind }).parse(body);

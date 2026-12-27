@@ -70,7 +70,7 @@ function writePrivate(path: string, content: string): void {
     fs.renameSync(temporary, path);
   } catch (cause) {
     fs.rmSync(temporary, { force: true });
-    throw new UsageError("没能把密钥存成只有你能读的文件，所以没有保存。可以改用环境变量，方法见 README。", { cause });
+    throw new UsageError("密钥没有保存，因为没能把文件设成只有你能读。可以改用环境变量，方法见 README。", { cause });
   }
 }
 
@@ -81,7 +81,7 @@ export function openSettings(folder: string) {
     try {
       return Settings.parse(JSON.parse(fs.readFileSync(file, "utf8")));
     } catch (cause) {
-      throw new UsageError(`设置文件读不出来：${file}。书和密钥都没有动。把这个文件删掉，就会回到默认设置，再重新选书的存放位置。`, { cause });
+      throw new UsageError(`无法读取设置文件：${file}。书和密钥没有受影响。删掉这个文件，就会恢复默认设置，然后重新选择书的位置。`, { cause });
     }
   };
   /** 读不出来就当没有，重新填一次就好 */
@@ -107,7 +107,7 @@ export function openSettings(folder: string) {
         return;
       }
       const text = key.trim();
-      if (!/^[\x21-\x7e]{1,1000}$/.test(text)) throw new UsageError("这不像一个密钥。密钥是一串英文字母、数字和符号，中间没有空格，请重新复制一次。");
+      if (!/^[\x21-\x7e]{1,1000}$/.test(text)) throw new UsageError("密钥的格式不对。密钥由英文字母、数字和符号组成，中间没有空格。请重新复制。");
       fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
       writePrivate(keyFile, JSON.stringify({ ...others, [service]: { key: text, host } }));
     },

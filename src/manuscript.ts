@@ -11,7 +11,7 @@ export const bookName = (fileName: string) => fileName.replace(/\.[^.]*$/, "");
 /** 把一个纯文本文件读成分好章的稿子。网页里直接在浏览器中运行 */
 export function openManuscript(fileName: string, content: Uint8Array | string): Chapter[] {
   if (/\.(docx?|wps|pdf|rtf|odt)$/i.test(fileName))
-    throw new UsageError("只能读 txt、md 和 docx。请在 Word 或 WPS 里把稿子“另存为”docx 或纯文本（.txt）再试。");
+    throw new UsageError("支持 txt、md 和 docx。请在 Word 或 WPS 里“另存为”docx 或纯文本（.txt），再试一次。");
   const text = typeof content === "string" ? content : decodeText(content);
   const chapters = splitChapters(text, bookName(fileName), /\.(md|markdown)$/i.test(fileName) ? markdownTitle : undefined);
   if (chapters.length === 0) throw new UsageError("这个文件里没有文字。");

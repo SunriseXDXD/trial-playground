@@ -283,7 +283,7 @@ function parseFolder(input: string): string {
 export function openLibrary(root: string, { settled = false } = {}) {
   const needRoot = () => {
     if (settled && !fs.existsSync(root))
-      throw new UsageError(`找不到放书的文件夹：${root}。如果它在 U 盘或移动硬盘上，请先插好，再刷新页面；也可以在「设置」里换一个位置。`);
+      throw new UsageError(`找不到放书的文件夹：${root}。如果在 U 盘或移动硬盘上，请插好后刷新页面。也可以在「设置」里换一个位置。`);
   };
   // 点开头的是复制到一半的
   const bookIds = () => (fs.existsSync(root) ? fs.readdirSync(root).filter((id) => !id.startsWith(".") && isBook(join(root, id))) : []);
@@ -518,7 +518,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
 
   /** 页面以为自己在写哪条枝。别的窗口切换过，就不能往现在这条上写 */
   function stay({ tree }: State, branch: string): void {
-    if (branch !== tree.current) throw new UsageError("这本书在别的窗口里换到了另一条枝，刚写的几句还没存。请先把它们复制下来，再刷新页面。");
+    if (branch !== tree.current) throw new UsageError("这本书在另一个窗口里换到了另一条枝，刚写的几句还没保存。请先复制下来，再刷新页面。");
   }
 
   function known({ tree }: State, branch: string): void {
@@ -546,9 +546,9 @@ export function openLibrary(root: string, { settled = false } = {}) {
   function decide(state: State, id: string, status: "adopted" | "dead" | "parked", { basis, reason, readingIds = [] }: Why): Tree {
     const branch = branchOf(state, id);
     const text = reason.trim().replace(/\s+/g, " ");
-    if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句理由，最多 ${MAX_ANSWER_CHARS} 个字。以后回来看，才知道当时怎么想的。`);
+    if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句理由，最多 ${MAX_ANSWER_CHARS} 个字。`);
     const heard = basis === "reader" ? state.tree.readings.filter((r) => readingIds.includes(r.id)).map((r) => r.id) : [];
-    if (basis === "reader" && heard.length === 0) throw new UsageError("选「读者反应」时，至少选一条试读记录。还没有的话，先记一条。");
+    if (basis === "reader" && heard.length === 0) throw new UsageError("选「读者反应」，要至少选一条试读记录。还没有，就先记一条。");
     const was = branch.status === "seed" || branch.status === "alive" ? grow(branch).status : branch.decision?.was;
     const decision = { basis, reason: text, readingIds: heard, at: new Date().toISOString(), was: was as "seed" | "alive" | undefined };
     return amend(state.tree, "branch", id, { status, decision });
@@ -600,7 +600,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
     return { branch: id, into, stamp, changed, moved, steps, impact };
   }
   const sameAsSeen = (now: string, seen: string) => {
-    if (now !== seen) throw new NotYetError("看过之后，稿子又变了。请再看一遍，再决定要不要采用。");
+    if (now !== seen) throw new NotYetError("稿子又变了。请再看一遍，然后决定要不要采用。");
   };
 
   /** 这几章整章换成枝条上的：整理结果、改法和查到哪里，也用枝条上的 */
@@ -688,7 +688,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         }
         const ids = bring ? bookIds() : [];
         const clash = ids.filter((id) => fs.existsSync(join(folder, id)));
-        if (clash.length > 0) throw new UsageError(`那里已经有${clash.map((id) => `《${id}》`).join("")}了，没有搬，免得盖掉。请换一个空的文件夹。`);
+        if (clash.length > 0) throw new UsageError(`那个文件夹里已经有${clash.map((id) => `《${id}》`).join("")}了。请换一个空文件夹。`);
         const copied: string[] = [];
         const undo = () => copied.forEach((path) => fs.rmSync(path, { recursive: true, force: true })); // 只清掉刚刚复制过去的
         try {
@@ -702,7 +702,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
           }
         } catch (cause) {
           undo();
-          throw new UsageError("没有复制完，可能是那里放不下了。书还在原来的位置，什么都没有变。", { cause });
+          throw new UsageError("复制没有完成，可能是空间不够。书还在原来的位置，没有变化。", { cause });
         }
         try {
           remember(folder);
@@ -746,7 +746,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         const old = new Map(state.chapters.map((c) => [c.id, c]));
         const changed = written.some((c) => old.get(c.id) && fingerprint(c) !== fingerprint(old.get(c.id)!));
         if (written.some((c) => !old.has(c.id)))
-          throw new UsageError("你正在写的这一章，在别的窗口里删掉或并走了，刚写的几句还没存。请先把它们复制下来，再刷新页面。");
+          throw new UsageError("你正在写的这一章，在另一个窗口里删掉或合并了，刚写的几句还没保存。请先复制下来，再刷新页面。");
         // 别的窗口或记事本里也改过这一章：那一份先存档，两份都找得到
         if (written.some((c) => c.was !== fingerprint(old.get(c.id)!) && fingerprint(c) !== fingerprint(old.get(c.id)!))) await archive(state.book, "改动之前");
         if (written.length > 0) {
@@ -797,7 +797,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
             break;
           }
           case "remove":
-            if (chapters.length === 1) throw new UsageError("这是最后一章，不能删。可以把里面的字删掉。");
+            if (chapters.length === 1) throw new UsageError("只剩这一章，不能删掉。可以清空里面的文字。");
             await change(state, `删掉「${title}」`, () => {
               state.chapters = chapters.toSpliced(at, 1);
               follow(state);
@@ -805,7 +805,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
             break;
           case "join": {
             const before = chapters[at - 1];
-            if (!before) throw new UsageError("这已经是第一章了，前面没有可以并的。");
+            if (!before) throw new UsageError("这是第一章，前面没有可以合并的章节。");
             await change(state, `把「${title}」并到上一章`, () => {
               const joined = joinChapters(before, chapter);
               const parts = [before, chapter].flatMap((c) => (isStale(state, c) ? [] : (state.extracts.get(c.id) ?? [])));
@@ -821,7 +821,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
           }
           case "split": {
             const [first, rest] = [text.slice(0, how.at), text.slice(how.at)];
-            if (first.trim() === "" || rest.trim() === "") throw new UsageError("先把光标放在正文中间，也就是下一章开头的地方，再分章。");
+            if (first.trim() === "" || rest.trim() === "") throw new UsageError("请先把光标放到下一章开头的位置，再分章。");
             const lead = rest.match(/^(\s*\n)?/)![0].length;
             const [line] = rest.slice(lead).split("\n", 1);
             const named = isChapterTitle(line!) ? line! : null;
@@ -1013,7 +1013,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
       exclusive(async () => {
         const state = await open(id);
         const edit = state.edits.find((e) => e.id === editId);
-        if (!edit) throw new UsageError("这一处已经变了。请看看最新的稿子，再决定要不要改。");
+        if (!edit) throw new UsageError("这一处已经变了。请看过最新的稿子，再决定要不要改。");
         const what = about(state, edit.correctionId);
         if (decision.action === "adopt") {
           if (edit.status === "adopted") return show(id);
@@ -1109,7 +1109,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         asked(state, questionId);
         const text = answer.trim();
         if (countWords(text) < MIN_ANSWER_CHARS) throw new UsageError(`答案至少 ${MIN_ANSWER_CHARS} 个字，标点不算。`);
-        if (text.length > MAX_ANSWER_CHARS) throw new UsageError(`答案最多 ${MAX_ANSWER_CHARS} 个字，再长就直接开枝去写吧。`);
+        if (text.length > MAX_ANSWER_CHARS) throw new UsageError(`答案最多 ${MAX_ANSWER_CHARS} 个字。想写更多，可以开枝试写。`);
         plant(state, amend(state.tree, "question", questionId, { status: "answered", answer: text }));
         note(state.book, { type: "answered", questionId, chars: countChars(text) });
         return present(id, state);
@@ -1185,7 +1185,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         const { into, up } = versions;
         sameAsSeen(versions.stamp, stamp);
         const { chapters, taken } = settle(versions, choices);
-        if (JSON.stringify(chapters) === JSON.stringify(up)) throw new UsageError(`「${title}」和上一级没有不同，没有可以采用的。`);
+        if (JSON.stringify(chapters) === JSON.stringify(up)) throw new UsageError(`「${title}」和上一级相同，没有可以采用的改动。`);
 
         if (before.tree.current !== into) await move(before, into);
         const state = await open(id);

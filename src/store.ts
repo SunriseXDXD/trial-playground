@@ -180,7 +180,7 @@ export function readData<T>(book: string, name: string, schema: z.ZodType<T>, in
   try {
     return schema.parse(JSON.parse(fs.readFileSync(path, "utf8")));
   } catch (cause) {
-    throw new UsageError(`这个文件读不出来：${path}。以前的备份在同一个位置的 backup 文件夹里。`, { cause });
+    throw new UsageError(`无法读取这个文件：${path}。备份在同一位置的 backup 文件夹里。`, { cause });
   }
 }
 

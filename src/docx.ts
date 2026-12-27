@@ -5,7 +5,7 @@ import { UsageError } from "./errors.ts";
  * 浏览器和命令行都能用，所以只用两边都有的功能。
  */
 const BODY = "word/document.xml";
-const unreadable = () => new UsageError("这个 Word 文件读不出来。请在 Word 里把它“另存为”纯文本（.txt）再试。");
+const unreadable = () => new UsageError("无法读取这个 Word 文件。请在 Word 里“另存为”纯文本（.txt），再试一次。");
 
 /** 从压缩包里取出一个文件 */
 async function unzip(zip: Uint8Array, name: string): Promise<Uint8Array> {

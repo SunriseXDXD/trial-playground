@@ -7,16 +7,16 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const [major, minor] = process.versions.node.split(".").map(Number);
 
 if (major < 22 || (major === 22 && minor < 18)) {
-  console.error(`这台电脑上的 Node.js 是 ${process.versions.node}，太旧了，要 22.18 或更新的。请到 https://nodejs.org 下载 LTS 版，装好后再启动一次。`);
+  console.error(`需要 Node.js 22.18 或更新的版本，这台电脑上是 ${process.versions.node}。请到 https://nodejs.org 下载 LTS 版，装好后重新启动。`);
   process.exit(1);
 }
 
 const { needsInstall } = await import("../src/server/ready.ts");
 if (needsInstall(root)) {
-  console.log("第一次启动，或者刚更新过，要先下载工具用到的零件。需要联网，通常几分钟，以后就不用了。\n");
+  console.log("正在下载运行需要的文件，通常几分钟，请保持联网。只在第一次启动和更新后下载。\n");
   const { status } = spawnSync("npm ci --include=dev --no-audit --no-fund", { cwd: root, shell: true, stdio: "inherit" });
   if (status !== 0) {
-    console.error("\n没有下载完。请检查网络，再启动一次。如果工具正开着，先把它的窗口关掉。");
+    console.error("\n下载没有完成。请检查网络，然后重新启动。如果工具正开着，请先关掉它的窗口。");
     process.exit(1);
   }
 }
