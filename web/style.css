@@ -301,7 +301,9 @@ a.button {
   border-radius: 12px;
   background: var(--press);
 }
-.field input::placeholder {
+.field input::placeholder,
+.field textarea::placeholder,
+.reply textarea::placeholder {
   color: var(--ink-soft);
   opacity: 1;
 }
@@ -1471,6 +1473,102 @@ summary {
   padding: 8px 0;
   color: var(--ink-soft);
   cursor: pointer;
+}
+
+/* 让 AI 写：先问清楚，再写。楷体是工具写的，宋体是作者写的 */
+.allow {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding-top: 6px;
+  font-size: 18px;
+}
+.guide .fields > .button,
+.guide .status > .button {
+  justify-self: start;
+}
+.lengths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  padding: 0;
+  border: 0;
+}
+.lengths legend {
+  padding: 0 0 4px;
+}
+.lengths label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.lengths input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--action);
+}
+.asks,
+.asks > ol {
+  display: grid;
+  gap: 24px;
+}
+.asks li {
+  display: grid;
+  gap: 8px;
+}
+.asks li > p {
+  font-size: 20px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.asks .reply > .quiet {
+  margin-top: -4px;
+}
+.written {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+.points {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.4em;
+  list-style: decimal;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.points span {
+  margin-left: 8px;
+  color: var(--ink-soft);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.draft {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--press);
+  font: 18px/1.85 var(--tool);
+  overflow-wrap: anywhere;
+}
+.draft p {
+  text-indent: 2em;
+}
+.olds {
+  display: grid;
+}
+.olds details[open] {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding-bottom: 12px;
+}
+.olds q {
+  margin-right: 8px;
+  quotes: "「" "」";
+  color: var(--ink);
 }
 
 /* 故事资料 */

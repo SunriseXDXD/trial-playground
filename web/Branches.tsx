@@ -340,11 +340,11 @@ export function Full({ seeds, onOpen, onPark, onClose }: FullProps) {
   );
 }
 
-type ForkProps = { from: string; chapter: string | undefined; question: Question | null; idea: Idea | null; onDone: (title: string, hint?: string) => void; onClose: () => void };
+type ForkProps = { from: string; chapter: string | undefined; question: Question | null; idea: Idea | null; /** AI 写的草稿，开了枝就放进去 */ draft: string | null; onDone: (title: string, hint?: string) => void; onClose: () => void };
 
-/** 开枝试写。从问题开的，名字先用作者的答案，提示可以选一句带着；从灵感开的，名字先用它的第一句 */
-export function Fork({ from, chapter, question, idea, onDone, onClose }: ForkProps) {
-  const start = idea?.text.split(/[。！？]/)[0] ?? question?.answer ?? "";
+/** 开枝试写。从问题开的，名字先用作者的答案，提示可以选一句带着；从灵感和草稿开的，名字先用它的第一句 */
+export function Fork({ from, chapter, question, idea, draft, onDone, onClose }: ForkProps) {
+  const start = (idea?.text ?? draft)?.split(/[。！？\n]/)[0] ?? question?.answer ?? "";
   const name = [...start.replace(/\s+/g, " ")].slice(0, MAX_BRANCH_NAME).join("");
   const pushes = question?.pushes ?? [];
   return (
@@ -380,6 +380,7 @@ export function Fork({ from, chapter, question, idea, onDone, onClose }: ForkPro
           />
         </label>
         {idea && <p className="hint">写作时，上方会显示这条灵感。</p>}
+        {draft !== null && <p className="hint">开好以后，草稿接在「{chapter}」后面。</p>}
         {pushes.length > 0 && (
           <fieldset className="hints">
             <legend className="hint">写作时，上方会显示你的答案。再带上哪句提示？</legend>

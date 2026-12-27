@@ -1,5 +1,6 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { Arrangement, BookView } from "../src/book.ts";
+import type { Commission, Draft } from "../src/commission.ts";
 import { MAIN, MAX_SEEDS } from "../src/config.ts";
 import { fitChapters, type Known } from "../src/manuscript.ts";
 import type { LocatedQuote } from "../src/quotes.ts";
@@ -25,6 +26,7 @@ import { Steps } from "./Steps.tsx";
 import { stepOf } from "./steps.ts";
 import { useStored } from "./stored.ts";
 import { takeTurns } from "./turns.ts";
+import { askKey, WISH, Writer } from "./Writer.tsx";
 
 /** 看到哪里、写了一半的答案。只留在这个标签页里，关掉就清除；书、问题和答案都存在硬盘上 */
 type Work = {
@@ -59,10 +61,11 @@ type Props = {
   onSettings: (settings: SettingsView) => void;
 };
 
-const TABS = ["引导", "故事资料"] as const;
+const TABS = ["引导", "故事资料", "让 AI 写"] as const;
 const IDLE: Status = { kind: "idle", text: "" };
 const AT_ONCE = 3; // 整理和检查时，同时读几章
 const ONE_CALL = "调用 1 次，格式不对时重试 1 次";
+const WRITING_CALLS = "每问一轮调用 1 次，写一份草稿调用 1 次，格式不对时各重试 1 次";
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const note = (text: string): Status => ({ kind: "note", text });
 const problemOf = (error: unknown): Status => ({ kind: "problem", text: messageOf(error) });
@@ -108,6 +111,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const [guideStatus, setGuideStatus] = useState(IDLE);
   const [storyStatus, setStoryStatus] = useState(IDLE);
   const [ideaStatus, setIdeaStatus] = useState(IDLE);
+  const [penStatus, setPenStatus] = useState(IDLE);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -121,8 +125,8 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   const [page, setPage] = useState<"text" | "tree" | "converge">("text");
   /** 收拢页比较长在哪里的枝条，先看哪一条 */
   const [converging, setConverging] = useState<{ parentId: string; first: string | null } | null>(null);
-  /** 正在开枝：从哪个问题、哪条灵感开，或者直接开 */
-  const [forking, setForking] = useState<{ question?: Question; idea?: Idea } | null>(null);
+  /** 正在开枝：从哪个问题、哪条灵感开，为哪份草稿开，或者直接开 */
+  const [forking, setForking] = useState<{ question?: Question; idea?: Idea; placing?: { commission: Commission; draft: Draft } } | null>(null);
   const [droppedNote, setDroppedNote] = useState("");
   const [pushing, setPushing] = useState<{ id: string; status: Status } | null>(null);
   const [aim, setAim] = useState<{ id: string; at: number } | null>(null);
@@ -207,7 +211,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
   }, [learned]);
 
   const finding = guideStatus.kind === "finding";
-  const busy = finding || ideaStatus.kind === "finding" || progress !== null;
+  const busy = finding || [ideaStatus, penStatus].some((s) => s.kind === "finding") || progress !== null;
 
   // 换了文件或恢复了存档之后，原来看的那一章可能不在了
   const exists = (chapterId: string) => chapters.some((c) => c.id === chapterId);
@@ -315,6 +319,54 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     }
   };
 
+  /** 先让 AI 问第一轮 */
+  const commission = async (wish: string, length: number, ai: api.Ai) => {
+    setPenStatus({ kind: "finding", text: "正在读稿子，想想要问你什么。大约一两分钟，你可以继续写。" });
+    try {
+      await saver.flush();
+      const { branch } = latest.current;
+      const next = await api.commission(id, { branch, chapterId: readToId, wish, length }, ai);
+      show(next);
+      count(next.calls);
+      draft(WISH, null);
+      setPenStatus(IDLE);
+    } catch (error) {
+      setPenStatus(problemOf(error));
+    }
+  };
+  const commissionNow = (commissionId: string) => latest.current.commissions.find((c) => c.id === commissionId);
+  /** 答完一轮。问清楚了，列出要点就接着写，不用再点 */
+  const reply = async ({ id: commissionId, rounds }: Commission, answers: Record<string, string | null>, enough: boolean, ai: api.Ai) => {
+    setPenStatus({ kind: "finding", text: "正在看你的回答。" });
+    try {
+      await saver.flush();
+      const next = await api.replyTo(id, { commissionId, answers, enough }, ai);
+      show(next);
+      count(next.calls);
+      for (const ask of rounds.at(-1)!) draft(askKey(ask), null);
+      const now = commissionNow(commissionId);
+      if (now?.status === "ready" && now.branchId === latest.current.branch) return await writeDraft(commissionId, ai);
+      const halted = now?.status === "asking" && now.rounds.length === rounds.length;
+      setPenStatus(halted ? note("已停下，你的回答都在。刚才那次可能已经计费。") : IDLE);
+    } catch (error) {
+      setPenStatus(problemOf(error));
+    }
+  };
+  const writeDraft = async (commissionId: string, ai: api.Ai) => {
+    setPenStatus({ kind: "finding", text: "问清楚了，正在照要点写，大约几分钟。要点不对，就点「停下」。" });
+    try {
+      await saver.flush();
+      const before = commissionNow(commissionId)?.drafts.length ?? 0;
+      const next = await api.writeDraft(id, commissionId, ai);
+      show(next);
+      count(next.calls);
+      const done = (commissionNow(commissionId)?.drafts.length ?? 0) > before;
+      setPenStatus(note(done ? "写好了。" : "已停下，没有留下草稿。刚才那次可能已经计费。"));
+    } catch (error) {
+      setPenStatus(problemOf(error));
+    }
+  };
+
   const push = async (questionId: string, kind: PushKind, ai: api.Ai) => {
     const report = (status: Status) => setPushing({ id: questionId, status });
     report({ kind: "finding", text: "正在想。你可以继续写。" });
@@ -416,6 +468,7 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     // 「找到 3 个问题」说的是刚才那条枝
     setGuideStatus((status) => (status.kind === "finding" ? status : IDLE));
     setIdeaStatus((status) => (status.kind === "finding" ? status : IDLE));
+    setPenStatus((status) => (status.kind === "finding" ? status : IDLE));
     setDroppedNote("");
     return true;
   };
@@ -452,6 +505,18 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
     setWork((w) => ({ ...w, currentId: now.chapterId }));
     jump(focusId, now);
   };
+  /** 把草稿放进正在写的这条枝，然后翻到它开头的地方 */
+  const useDraft = async ({ id: commissionId, chapterId }: Commission, { id: draftId, text }: Draft) => {
+    const done = await act(() => api.useDraft(id, { branch: latest.current.branch, commissionId, draftId }));
+    if (!done) return;
+    const chapter = done.chapters.find((c) => c.id === chapterId)!;
+    const [first] = text.split("\n", 1);
+    const start = chapter.text.lastIndexOf(first!);
+    turnTo(chapterId, "end");
+    setFocus({ id: `draft:${draftId}`, quote: { chapterId, start, end: start + first!.length, text: first! }, marble: null, at: Date.now() });
+    setPenStatus(note(`草稿已接在「${chapter.title}」后面。`));
+  };
+  const askToWrite = (run: (ai: api.Ai) => Promise<void>) => withConsent("think", `${sending}，加上你写的要求和回答，`, WRITING_CALLS, setPenStatus, run);
   const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
   const download = (branch: string, format: "docx" | "txt") =>
     saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch, format), download: "" }).click(), tell);
@@ -616,6 +681,33 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
                   onOpen={openBranch}
                   onConverge={converge}
                 />
+              ) : tab === "让 AI 写" ? (
+                <Writer
+                  {...{ chapters, scope, picker, drafts, nameOf }}
+                  allowed={settings && settings.aiWrites}
+                  branch={view.branch}
+                  chapter={upToHere.at(-1)!}
+                  commissions={view.commissions}
+                  focusId={focus?.id ?? null}
+                  status={penStatus}
+                  onAllow={() => api.changeSettings({ aiWrites: true }).then(onSettings, (error) => setPenStatus(problemOf(error)))}
+                  onStart={(wish, length) => askToWrite((ai) => commission(wish, length, ai))}
+                  onDraft={draft}
+                  onReply={(which, answers, enough) => askToWrite((ai) => reply(which, answers, enough, ai))}
+                  onWrite={({ id: commissionId }, points) =>
+                    askToWrite(async (ai) => {
+                      if (!(await act(() => api.setPoints(id, commissionId, points)))) return;
+                      draft(`points:${commissionId}`, null);
+                      await writeDraft(commissionId, ai);
+                    })
+                  }
+                  onStop={({ id: commissionId }) => api.stopWriting(id, commissionId).catch(tell)}
+                  onUse={(which, piece) => (view.branch === MAIN ? setForking({ placing: { commission: which, draft: piece } }) : useDraft(which, piece))}
+                  onDrop={async ({ id: commissionId }) => {
+                    if (await act(() => api.dropCommission(id, commissionId))) setPenStatus(IDLE);
+                  }}
+                  onFocus={jump}
+                />
               ) : (
                 <StoryPanel
                   {...{ view, progress, picker }}
@@ -710,19 +802,21 @@ export function Desk({ view, first, settings, theme, problem, finish, onProblem,
           ) : (
             <Fork
               from={nameOf(forking.idea?.parentId ?? view.branch)}
-              chapter={forking.idea ? chapters.find((c) => c.id === forking.idea!.chapterId)?.title : current.title}
+              chapter={chapters.find((c) => c.id === (forking.idea ?? forking.placing?.commission)?.chapterId)?.title ?? (forking.idea ? undefined : current.title)}
               question={forking.question ?? null}
               idea={forking.idea ?? null}
+              draft={forking.placing?.draft.text ?? null}
               onDone={async (title, hint) => {
-                const { question, idea } = forking;
-                const chapterId = idea?.chapterId ?? current.id;
+                const { question, idea, placing } = forking;
+                const chapterId = (idea ?? placing?.commission)?.chapterId ?? current.id;
                 setForking(null);
                 const done = await switchTo(async () => {
                   // 灵感是在别的枝条上要的，就从那条上开
                   if (idea && idea.parentId !== latest.current.branch) show(await api.openBranch(id, idea.parentId));
                   return api.forkBranch(id, { branch: latest.current.branch, title, chapterId, questionId: question?.id, hint, ideaId: idea?.id });
                 });
-                if (done && idea) turnTo(chapterId, "end");
+                if (done && placing) await useDraft(placing.commission, placing.draft);
+                else if (done && idea) turnTo(chapterId, "end");
                 else if (done) setPage("text");
               }}
               onClose={() => setForking(null)}

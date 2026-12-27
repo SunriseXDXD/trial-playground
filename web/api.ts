@@ -1,4 +1,4 @@
-import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Recording, Writing } from "../src/book.ts";
+import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Ordering, Recording, Replying, Writing } from "../src/book.ts";
 import type { SettingsView, TestResult } from "../src/server/server.ts";
 import type { Purpose, ServiceId } from "../src/settings.ts";
 import type { Archive } from "../src/store.ts";
@@ -23,7 +23,7 @@ async function call<T>(path: string, body?: object): Promise<T> {
 export const checkService = (purpose: Purpose) => call<{ destination: string; model: string }>("/services/check", { purpose });
 
 export const viewSettings = () => call<SettingsView>("/settings");
-export const changeSettings = (change: Partial<Pick<SettingsView, "service" | "custom" | "models" | "editor">>) => call<SettingsView>("/settings", change);
+export const changeSettings = (change: Partial<Pick<SettingsView, "service" | "custom" | "models" | "editor" | "aiWrites">>) => call<SettingsView>("/settings", change);
 /** 存一个密钥。null 是删掉 */
 export const saveKey = (service: ServiceId, key: string | null) => call<SettingsView>("/settings/key", { service, key });
 export const testConnection = () => call<TestResult>("/settings/test", {});
@@ -65,6 +65,14 @@ export const answerQuestion = (id: string, questionId: string, answer: string) =
 /** 要几条灵感，读到 chapterId 这一章为止 */
 export const inspire = (id: string, branch: string, chapterId: string, ai: Ai) => on(id, "/ideas", { branch, chapterId, ...ai });
 export const skipIdea = (id: string, ideaId: string) => on(id, "/ideas/skip", { ideaId });
+/** 请 AI 写一段：先问，问清楚了列要点，再写草稿 */
+export const commission = (id: string, ordering: Ordering, ai: Ai) => on(id, "/commissions", { ...ordering, ...ai });
+export const replyTo = (id: string, replying: Replying, ai: Ai) => on(id, "/commissions/reply", { ...replying, ...ai });
+export const setPoints = (id: string, commissionId: string, points: string[]) => on(id, "/commissions/points", { commissionId, points });
+export const writeDraft = (id: string, commissionId: string, ai: Ai) => on(id, "/commissions/draft", { commissionId, ...ai });
+export const stopWriting = (id: string, commissionId: string) => call<object>(pathOf(id, "/commissions/stop"), { commissionId });
+export const useDraft = (id: string, what: { branch: string; commissionId: string; draftId: string }) => on(id, "/commissions/use", what);
+export const dropCommission = (id: string, commissionId: string) => on(id, "/commissions/drop", { commissionId });
 export const skipQuestion = (id: string, questionId: string) => on(id, "/questions/skip", { questionId });
 export const pushQuestion = (id: string, questionId: string, kind: PushKind, ai: Ai) => on(id, "/questions/push", { questionId, kind, ...ai });
 export const readChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/read", { chapterId, ...ai });

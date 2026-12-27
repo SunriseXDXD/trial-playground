@@ -16,7 +16,7 @@ type Props = {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const PURPOSES: Record<Purpose, string> = { think: "找问题、改原句用的模型", check: "检查枝条影响用的模型", read: "整理故事资料用的模型" };
+const PURPOSES: Record<Purpose, string> = { think: "找问题、改原句、写草稿用的模型", check: "检查枝条影响用的模型", read: "整理故事资料用的模型" };
 /** 密钥从哪里来 */
 const WHERE: Record<ServiceId, string> = {
   claude: "在 platform.claude.com 申请密钥。也可以改用 ant auth login 登录，方法见 README。",
@@ -57,6 +57,25 @@ function Writing({ settings, onSettings }: Pick<Props, "settings" | "onSettings"
         </label>
       </div>
       <p className="specimen">正文会以这样的字号和行距显示。只改变屏幕上的样子，稿子和导出的文件不变。</p>
+      {problem && <p role="alert">{problem}</p>}
+    </Section>
+  );
+}
+
+/** 允不允许 AI 写正文。点一下马上生效 */
+function AiWrites({ settings, onSettings }: Pick<Props, "settings" | "onSettings">) {
+  const [problem, setProblem] = useState("");
+  return (
+    <Section title="让 AI 写">
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={settings.aiWrites}
+          onChange={({ target }) => api.changeSettings({ aiWrites: target.checked }).then((next) => (setProblem(""), onSettings(next)), (error) => setProblem(messageOf(error)))}
+        />
+        允许 AI 写正文
+      </label>
+      <p className="hint">打开后，AI 先问清楚，再写草稿。你采用后才会放进枝条，主稿不变。</p>
       {problem && <p role="alert">{problem}</p>}
     </Section>
   );
@@ -269,6 +288,7 @@ export function Settings({ settings, onSettings, onMove, onClose }: Props) {
       <div className="scroll">
         <Writing {...{ settings, onSettings }} />
         <Service {...{ settings, onSettings }} />
+        <AiWrites {...{ settings, onSettings }} />
         <Books {...{ settings, onMove }} />
         <Section title="使用记录">
           <p>记录你什么时候找问题、答问题，写了多少字，用来了解这些问题有没有帮助。只有时间、字数和编号，不含稿子、问题和答案。记录存在每本书的文件夹里，不会上传。</p>
