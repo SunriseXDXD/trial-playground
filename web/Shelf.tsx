@@ -18,6 +18,8 @@ type Props = {
   onSplit: (chapterId: string) => void;
   onArchives: () => void;
   onExport: () => void;
+  /** 请朋友试读 */
+  onReadings: () => void;
   onTheme: () => void;
   onLeave: () => void;
 };
@@ -107,6 +109,9 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
         </button>
         <button type="button" className="quiet" onClick={on.onExport}>
           导出
+        </button>
+        <button type="button" className="quiet" onClick={on.onReadings}>
+          试读
         </button>
         <button type="button" className="quiet" onClick={on.onTheme}>
           {theme === "night" ? "日间" : "夜间"}

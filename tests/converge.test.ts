@@ -187,8 +187,8 @@ describe("去留都要写理由", () => {
     const id = await book();
     const node = await fork(id);
     await write(id, { c3: "她拆了信。" });
-    await shelf.library.wither(id, node, { basis: "reader", reason: "两个朋友都说太早" });
-    expect(await branch(id, node)).toMatchObject({ status: "dead", basis: "reader", reason: "两个朋友都说太早" });
+    await shelf.library.wither(id, node, { basis: "self", reason: "现在拆信太早" });
+    expect(await branch(id, node)).toMatchObject({ status: "dead", basis: "self", reason: "现在拆信太早" });
     await shelf.library.open(id, MAIN);
     for (const title of ["一", "二", "三"]) {
       await fork(id, title);

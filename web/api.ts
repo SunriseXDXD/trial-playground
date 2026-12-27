@@ -1,5 +1,5 @@
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Writing } from "../src/book.ts";
+import type { Adopting, Arrangement, BookSummary, BookView, Comparison, EditAction, Forking, OpenMode, Recording, Writing } from "../src/book.ts";
 import type { Archive } from "../src/store.ts";
 import type { Change } from "../src/story.ts";
 import type { Chapter } from "../src/text.ts";
@@ -46,6 +46,9 @@ export const adoptBranch = (id: string, adopting: Adopting) => on(id, "/branches
 export const parkBranch = (id: string, branch: string, why: Why) => on(id, "/branches/park", { branch, ...why });
 export const witherBranch = (id: string, branch: string, why: Why) => on(id, "/branches/wither", { branch, ...why });
 export const unparkBranch = (id: string, branch: string) => on(id, "/branches/unpark", { branch });
+export const cardFor = (id: string, branch: string) => call<{ chapters: Chapter[]; suggested: string[] }>(pathOf(id, `/cards?branch=${encodeURIComponent(branch)}`));
+export const makeCard = (id: string, branch: string, chapterIds: string[]) => on(id, "/cards", { branch, chapterIds });
+export const recordReading = (id: string, recording: Recording) => on(id, "/readings", recording);
 /** 从开头读到 chapterId 这一章 */
 export const findQuestions = (id: string, branch: string, chapterId: string, ai: Ai) =>
   call<{ view: BookView; droppedNote: string }>(pathOf(id, "/questions"), { branch, chapterId, ...ai });

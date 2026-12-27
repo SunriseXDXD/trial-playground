@@ -47,6 +47,7 @@ import {
   dropData,
   fork,
   hashOf,
+  headOf,
   isBook,
   lastShared,
   listArchives,
@@ -62,6 +63,8 @@ import {
   branchesOf,
   type Branch,
   type BranchView,
+  type Card,
+  checkReading,
   EMPTY_TREE,
   grow,
   heardOn,
@@ -71,7 +74,9 @@ import {
   type PushKind,
   type Question,
   questionsOf,
+  type Reading,
   refOf,
+  type Reply,
   targetOf,
   Tree,
   type Why,
@@ -91,6 +96,9 @@ export type BookView = {
   branches: BranchView[];
   /** 整本书的问题。parentId 是在哪条枝上提的 */
   questions: Question[];
+  /** 整本书的试读记录，和做过的试读卡 */
+  readings: Reading[];
+  cards: Card[];
   chapters: Chapter[];
   story: Story;
   /** 整理过之后又改过的章节。资料还是以前的 */
@@ -132,6 +140,8 @@ export type Comparison = {
   /** 影响检查。chapterIds 是下一次要查的几章，more 是之后还剩几章；cut：改动太长，只带前面的去查 */
   impact: { chapterIds: string[]; more: number; checked: string[]; notes: (ImpactNote & { title: string })[]; cut: boolean };
 };
+/** 要记下的一条试读。cardId：读的是哪张试读卡，没有就是现在的样子；readingId：改以前记的那一条 */
+export type Recording = Reply & { branch: string; cardId?: string; readingId?: string };
 export type Adopting = Why & { branch: string; stamp: string; choices: Record<string, Choice> };
 /** look：只看看是不是新书，不写入。ask：内容不一样时先问作者 */
 export type OpenMode = "look" | "ask" | "update" | "copy";
@@ -391,8 +401,11 @@ export function openLibrary(root: string) {
         ...{ id, parentId, title, startChapterId, status, answer, hint, written, savedAt },
         reason: decision?.reason ?? null,
         basis: decision?.basis ?? null,
+        readingIds: decision?.readingIds ?? [],
       })),
       questions: questionsOf(tree),
+      readings: tree.readings,
+      cards: tree.cards,
       chapters,
       story,
       stale: chapters.filter((c) => c.text.trim() !== "" && isStale(state, c)).map((c) => c.id),
@@ -487,12 +500,14 @@ export function openLibrary(root: string) {
     return branch;
   };
   /** 作者对一条枝的决定，理由不能空着 */
-  function decide(state: State, id: string, status: "adopted" | "dead" | "parked", { basis, reason }: Why): Tree {
+  function decide(state: State, id: string, status: "adopted" | "dead" | "parked", { basis, reason, readingIds = [] }: Why): Tree {
     const branch = branchOf(state, id);
     const text = reason.trim().replace(/\s+/g, " ");
     if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句理由，最多 ${MAX_ANSWER_CHARS} 个字。以后回来看，才知道当时怎么想的。`);
+    const heard = basis === "reader" ? state.tree.readings.filter((r) => readingIds.includes(r.id)).map((r) => r.id) : [];
+    if (basis === "reader" && heard.length === 0) throw new UsageError("选「读者反应」时，至少选一条试读记录。还没有的话，先记一条。");
     const was = branch.status === "seed" || branch.status === "alive" ? grow(branch).status : branch.decision?.was;
-    const decision = { basis, reason: text, readingIds: [], at: new Date().toISOString(), was: was as "seed" | "alive" | undefined };
+    const decision = { basis, reason: text, readingIds: heard, at: new Date().toISOString(), was: was as "seed" | "alive" | undefined };
     return amend(state.tree, "branch", id, { status, decision });
   }
 
@@ -575,6 +590,13 @@ export function openLibrary(root: string) {
   }
   function needPushRoom({ pushes }: Question): void {
     if (pushes.length >= MAX_PUSHES) throw new NotYetError(`同一个问题最多推 ${MAX_PUSHES} 次。可以开枝去写了。`);
+  }
+
+  /** 主稿或一条枝现在的样子，是哪一次存档。正在写的先存档 */
+  async function commitOf(state: State, branch: string, message: string): Promise<string> {
+    known(state, branch);
+    if (branch === state.tree.current) await archive(state.book, message);
+    return headOf(state.book, refOf(branch));
   }
 
   /** 主稿或一条枝现在的样子，和导出时用的文件名 */
@@ -1087,6 +1109,48 @@ export function openLibrary(root: string) {
           if (back.status === "seed") needSeedRoom(state.tree);
           plant(state, amend(state.tree, "branch", branch, back));
         }
+        return present(id, state);
+      }),
+
+    /** 做试读卡要用的正文。suggested：枝条改过的章节，多半就是想给朋友看的 */
+    cardFor: (id: string, branch: string): Promise<{ chapters: Chapter[]; suggested: string[] }> =>
+      exclusive(async () => {
+        const state = await open(id);
+        known(state, branch);
+        const { chapters } = branch === state.tree.current ? state : { chapters: await chaptersAt(state.book, refOf(branch)) };
+        if (branch === MAIN) return { chapters, suggested: [] };
+        const changed = changedSince(await chaptersAt(state.book, branchOf(state, branch).baseCommit), chapters).chapters;
+        return { chapters, suggested: changed.flatMap(({ after }) => (after?.text.trim() ? [after.id] : [])) };
+      }),
+
+    /** 试读卡要发出去了：把这时的样子存档，以后才知道朋友读的是哪一份 */
+    makeCard: (id: string, { branch, chapterIds }: { branch: string; chapterIds: string[] }) =>
+      exclusive(async () => {
+        const state = await open(id);
+        const commit = await commitOf(state, branch, "做试读卡");
+        if (chapterIds.length === 0) throw new UsageError("先选要给朋友看的章节。");
+        const chapters = await chaptersAt(state.book, commit);
+        const titles = chapterIds.map((chapterId) => chapters.find((c) => c.id === chapterId)?.title);
+        if (!titles.every((title) => title !== undefined)) throw new UsageError("找不到这一章。请刷新页面再试。");
+        const card = { id: randomUUID().slice(0, 8), branchId: branch, commit, titles, at: new Date().toISOString() };
+        const again = state.tree.cards.some((c) => c.branchId === branch && c.commit === commit && c.titles.join("\n") === titles.join("\n"));
+        if (!again) plant(state, { ...state.tree, cards: [...state.tree.cards, card] });
+        return present(id, state);
+      }),
+
+    /** 记下朋友读完说了什么，或者改以前记的一条 */
+    recordReading: (id: string, { branch, cardId, readingId, ...said }: Recording) =>
+      exclusive(async () => {
+        const state = await open(id);
+        const reply = checkReading(said);
+        const { readings, cards } = state.tree;
+        const old = readings.find((r) => r.id === readingId);
+        if (readingId !== undefined && !old) throw new UsageError("找不到这条试读记录。请刷新页面再试。");
+        const card = cards.find((c) => c.id === cardId && c.branchId === branch);
+        if (cardId !== undefined && !card) throw new UsageError("找不到这张试读卡。请刷新页面再试。");
+        const commit = card?.commit ?? old?.commit ?? (await commitOf(state, branch, "记试读"));
+        const reading = { id: randomUUID().slice(0, 8), branchId: branch, at: new Date().toISOString(), ...old, commit, ...reply };
+        plant(state, { ...state.tree, readings: old ? readings.with(readings.indexOf(old), reading) : [...readings, reading] });
         return present(id, state);
       }),
 

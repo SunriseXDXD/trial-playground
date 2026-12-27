@@ -6,15 +6,16 @@ import { fitChapters, type Known } from "../src/manuscript.ts";
 import type { LocatedQuote } from "../src/quotes.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars } from "../src/text.ts";
-import type { PushKind, Question } from "../src/tree.ts";
+import type { PushKind, Question, Reading } from "../src/tree.ts";
 import * as api from "./api.ts";
 import { Aim, Fork, Full, growth, Path, Tree } from "./Branches.tsx";
 import { Converge } from "./Converge.tsx";
-import { Archives, Consent, type Destination, Export, FirstRead, timeOf } from "./dialogs.tsx";
+import { Archives, Consent, type Destination, Dialog, Export, FirstRead, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
 import { type Drafts, Guide, OWN, type Status } from "./Guide.tsx";
 import { Manuscript } from "./Manuscript.tsx";
 import { place, toAsked } from "./passages.ts";
+import { MakeCard, Readers, ReadingList, Record } from "./Reading.tsx";
 import { createSaver } from "./saver.ts";
 import { isIncomplete, ServicePicker } from "./ServicePicker.tsx";
 import { Shelf } from "./Shelf.tsx";
@@ -103,6 +104,10 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const [archives, setArchives] = useState<Archive[] | null>(null);
   /** 正在导出主稿还是哪条枝 */
   const [exporting, setExporting] = useState<string | null>(null);
+  /** 正在看主稿还是哪条枝的试读 */
+  const [listing, setListing] = useState<string | null>(null);
+  /** 正在做试读卡，或者记一条试读 */
+  const [trial, setTrial] = useState<{ kind: "card" | "record"; branch: string; reading?: Reading } | null>(null);
   const [page, setPage] = useState<"text" | "tree" | "converge">("text");
   /** 收拢页比较长在哪里的枝条，先看哪一条 */
   const [converging, setConverging] = useState<{ parentId: string; first: string | null } | null>(null);
@@ -418,263 +423,304 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const pinned = page === "text" && onBranch?.answer != null ? { answer: onBranch.answer, hint: onBranch.hint } : null;
   const seeds = view.branches.filter((b) => b.status === "seed");
 
-  return (
-    <div className="desk" data-guide={open} data-page={page} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
-      <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as CSSProperties}>
-        {glyphs}
-      </div>
+  const readers = {
+    ...{ readings: view.readings, cards: view.cards, nameOf },
+    onCard: (branch: string) => setTrial({ kind: "card", branch }),
+    onRecord: (branch: string, reading?: Reading) => setTrial({ kind: "record", branch, reading }),
+  };
 
-      <Manuscript
-          {...{ marks, landing, locked, box }}
-          hidden={page !== "text"}
-          branch={view.branch}
-          chapter={current}
-          focus={focused}
-          draftOf={saver.draft}
-          onWrite={write}
-        />
-      {page === "tree" && (
-        <Tree
-          chapters={chapters}
+  return (
+    <Readers value={readers}>
+      <div className="desk" data-guide={open} data-page={page} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
+        <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as CSSProperties}>
+          {glyphs}
+        </div>
+
+        <Manuscript
+            {...{ marks, landing, locked, box }}
+            hidden={page !== "text"}
+            branch={view.branch}
+            chapter={current}
+            focus={focused}
+            draftOf={saver.draft}
+            onWrite={write}
+          />
+        {page === "tree" && (
+          <Tree
+            chapters={chapters}
+            branch={view.branch}
+            branches={view.branches}
+            questions={view.questions}
+            onOpen={openBranch}
+            onQuestion={seeQuestion}
+            onConverge={converge}
+            onExport={setExporting}
+            onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
+            onUnpark={(branch) => act(() => api.unparkBranch(id, branch))}
+          />
+        )}
+        {page === "converge" && converging && (
+          <Converge
+            {...{ view, drafts }}
+            {...converging}
+            onOpen={openBranch}
+            onQuestion={seeQuestion}
+            onSee={async (into, { chapterId, quote }) => {
+              if (into !== view.branch && !(await switchTo(() => api.openBranch(id, into)))) return;
+              setWork((w) => ({ ...w, currentId: chapterId }));
+              jump(`impact:${chapterId}:${quote.start}`, { chapterId, ...quote });
+            }}
+            onPut={(branch, as, why) => act(() => (as === "dead" ? api.witherBranch : api.parkBranch)(id, branch, why))}
+            onRestore={(branch) => act(() => api.unparkBranch(id, branch))}
+            onAdopt={(adopting) => switchTo(() => api.adoptBranch(id, adopting))}
+            onConsent={withConsent}
+            onCalls={count}
+            onDraft={draft}
+          />
+        )}
+        <Path
           branch={view.branch}
           branches={view.branches}
           questions={view.questions}
+          onTree={page === "tree"}
           onOpen={openBranch}
           onQuestion={seeQuestion}
-          onConverge={converge}
-          onExport={setExporting}
-          onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
-          onUnpark={(branch) => act(() => api.unparkBranch(id, branch))}
+          onFork={() => setForking({ question: null })}
+          onShowTree={() => setPage(page === "tree" ? "text" : "tree")}
         />
-      )}
-      {page === "converge" && converging && (
-        <Converge
-          {...{ view, drafts }}
-          {...converging}
-          onOpen={openBranch}
-          onQuestion={seeQuestion}
-          onSee={async (into, { chapterId, quote }) => {
-            if (into !== view.branch && !(await switchTo(() => api.openBranch(id, into)))) return;
-            setWork((w) => ({ ...w, currentId: chapterId }));
-            jump(`impact:${chapterId}:${quote.start}`, { chapterId, ...quote });
-          }}
-          onPut={(branch, as, why) => act(() => (as === "dead" ? api.witherBranch : api.parkBranch)(id, branch, why))}
-          onRestore={(branch) => act(() => api.unparkBranch(id, branch))}
-          onAdopt={(adopting) => switchTo(() => api.adoptBranch(id, adopting))}
-          onConsent={withConsent}
-          onCalls={count}
-          onDraft={draft}
-        />
-      )}
-      <Path
-        branch={view.branch}
-        branches={view.branches}
-        questions={view.questions}
-        onTree={page === "tree"}
-        onOpen={openBranch}
-        onQuestion={seeQuestion}
-        onFork={() => setForking({ question: null })}
-        onShowTree={() => setPage(page === "tree" ? "text" : "tree")}
-      />
-      {pinned && <Aim key={view.branch} {...pinned} />}
+        {pinned && <Aim key={view.branch} {...pinned} />}
 
-      {page !== "converge" && (
-        <Shelf
-          {...{ chapters, questions, theme, onTheme, onLeave }}
-          bookName={id}
-          currentId={page === "text" ? current.id : null}
-          onTurn={turnTo}
-          onArrange={arrange}
-          onSplit={(chapterId) => arrange({ action: "split", chapterId, at: box.current!.selectionStart })}
-          onArchives={() =>
-            saver
-              .flush("auto")
-              .then(() => api.listArchives(id))
-              .then(({ archives }) => setArchives(archives), tell)
-          }
-          onExport={() => setExporting(view.branch)}
-        />
-      )}
+        {page !== "converge" && (
+          <Shelf
+            {...{ chapters, questions, theme, onTheme, onLeave }}
+            bookName={id}
+            currentId={page === "text" ? current.id : null}
+            onTurn={turnTo}
+            onArrange={arrange}
+            onSplit={(chapterId) => arrange({ action: "split", chapterId, at: box.current!.selectionStart })}
+            onArchives={() =>
+              saver
+                .flush("auto")
+                .then(() => api.listArchives(id))
+                .then(({ archives }) => setArchives(archives), tell)
+            }
+            onExport={() => setExporting(view.branch)}
+            onReadings={() => setListing(view.branch)}
+          />
+        )}
 
-      {page === "converge" ? null : open ? (
-        <Glass className="panel guide" role="complementary" aria-label={tab}>
-          <header>
-            <div role="tablist" className="switch" aria-label="右边显示什么">
-              {TABS.map((name) => (
-                <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
-                  {name}
-                </button>
-              ))}
+        {page === "converge" ? null : open ? (
+          <Glass className="panel guide" role="complementary" aria-label={tab}>
+            <header>
+              <div role="tablist" className="switch" aria-label="右边显示什么">
+                {TABS.map((name) => (
+                  <button key={name} type="button" role="tab" aria-selected={tab === name} onClick={() => setTab(name)}>
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="quiet" onClick={() => setOpen(false)}>
+                收起
+              </button>
+            </header>
+            <div className="scroll" key={tab}>
+              {tab === "引导" ? (
+                <Guide
+                  {...{ chapters, questions, scope, picker, drafts, aim, pushing, droppedNote }}
+                  branches={view.branches}
+                  focusId={focus?.id ?? null}
+                  status={guideStatus}
+                  onFind={() =>
+                    withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，回答格式不对时再加 1 次", setGuideStatus, find)
+                  }
+                  onFocus={jump}
+                  onDraft={draft}
+                  onOwn={async (question) => {
+                    const known = new Set(latest.current.questions.map((q) => q.id));
+                    const done = await act(() => api.askOwn(id, latest.current.branch, current.id, question));
+                    const own = done?.questions.find((q) => !known.has(q.id));
+                    if (!own) return;
+                    draft(OWN, null);
+                    draft(own.id, ""); // 记下来之后，接着就答
+                  }}
+                  onAnswer={async (questionId, answer) => {
+                    if (await act(() => api.answerQuestion(id, questionId, answer))) draft(questionId, null);
+                  }}
+                  onSkip={async (questionId) => {
+                    if (focus?.id.startsWith(`${questionId}#`)) setFocus(null);
+                    await act(() => api.skipQuestion(id, questionId));
+                  }}
+                  onPush={(questionId, kind) =>
+                    withConsent(
+                      "think",
+                      "这个问题、你写的答案和引用的原文",
+                      "调用 1 次，提示不合格时再加 1 次",
+                      (status) => setPushing({ id: questionId, status }),
+                      (ai) => push(questionId, kind, ai),
+                    )
+                  }
+                  onFork={(question) => setForking({ question })}
+                  onOpen={openBranch}
+                  onConverge={converge}
+                />
+              ) : (
+                <StoryPanel
+                  {...{ view, progress, picker }}
+                  focusId={focus?.id ?? null}
+                  status={storyStatus}
+                  onRead={(ids) =>
+                    withConsent("read", `要整理的 ${ids.length} 章`, `大约调用 ${ids.length + 1} 次`, setStoryStatus, (ai) => read(ids, ai))
+                  }
+                  onStop={() => {
+                    stopped.current = true;
+                    setStoryStatus({ kind: "finding", text: "正在停下，等手上的几章做完" });
+                  }}
+                  onRevise={() => {
+                    const { length } = view.pending.chapterIds;
+                    withConsent("think", `可能要跟着改的 ${length} 章`, `大约调用 ${length} 次`, setStoryStatus, revise);
+                  }}
+                  onChange={(change) => did(() => api.correctStory(id, change))}
+                  onDismiss={(correctionId) => act(() => api.dismissChange(id, correctionId))}
+                  onSettle={(edit, decision) => act(() => api.settleEdit(id, edit.id, decision))}
+                  onAdoptAll={(correctionId) => act(() => api.adoptAll(id, correctionId))}
+                  onQuote={jump}
+                  onEdit={(edit) => {
+                    const { chapterId, start, current } = edit;
+                    jump(`edit:${edit.id}`, { chapterId, start, end: start + current.length, text: current });
+                  }}
+                  onChapter={turnTo}
+                />
+              )}
             </div>
-            <button type="button" className="quiet" onClick={() => setOpen(false)}>
-              收起
-            </button>
-          </header>
-          <div className="scroll" key={tab}>
-            {tab === "引导" ? (
-              <Guide
-                {...{ chapters, questions, scope, picker, drafts, aim, pushing, droppedNote }}
-                branches={view.branches}
-                focusId={focus?.id ?? null}
-                status={guideStatus}
-                onFind={() =>
-                  withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，回答格式不对时再加 1 次", setGuideStatus, find)
-                }
-                onFocus={jump}
-                onDraft={draft}
-                onOwn={async (question) => {
-                  const known = new Set(latest.current.questions.map((q) => q.id));
-                  const done = await act(() => api.askOwn(id, latest.current.branch, current.id, question));
-                  const own = done?.questions.find((q) => !known.has(q.id));
-                  if (!own) return;
-                  draft(OWN, null);
-                  draft(own.id, ""); // 记下来之后，接着就答
-                }}
-                onAnswer={async (questionId, answer) => {
-                  if (await act(() => api.answerQuestion(id, questionId, answer))) draft(questionId, null);
-                }}
-                onSkip={async (questionId) => {
-                  if (focus?.id.startsWith(`${questionId}#`)) setFocus(null);
-                  await act(() => api.skipQuestion(id, questionId));
-                }}
-                onPush={(questionId, kind) =>
-                  withConsent(
-                    "think",
-                    "这个问题、你写的答案和引用的原文",
-                    "调用 1 次，提示不合格时再加 1 次",
-                    (status) => setPushing({ id: questionId, status }),
-                    (ai) => push(questionId, kind, ai),
-                  )
-                }
-                onFork={(question) => setForking({ question })}
-                onOpen={openBranch}
-                onConverge={converge}
-              />
-            ) : (
-              <StoryPanel
-                {...{ view, progress, picker }}
-                focusId={focus?.id ?? null}
-                status={storyStatus}
-                onRead={(ids) =>
-                  withConsent("read", `要整理的 ${ids.length} 章`, `大约调用 ${ids.length + 1} 次`, setStoryStatus, (ai) => read(ids, ai))
-                }
-                onStop={() => {
-                  stopped.current = true;
-                  setStoryStatus({ kind: "finding", text: "正在停下，等手上的几章做完" });
-                }}
-                onRevise={() => {
-                  const { length } = view.pending.chapterIds;
-                  withConsent("think", `可能要跟着改的 ${length} 章`, `大约调用 ${length} 次`, setStoryStatus, revise);
-                }}
-                onChange={(change) => did(() => api.correctStory(id, change))}
-                onDismiss={(correctionId) => act(() => api.dismissChange(id, correctionId))}
-                onSettle={(edit, decision) => act(() => api.settleEdit(id, edit.id, decision))}
-                onAdoptAll={(correctionId) => act(() => api.adoptAll(id, correctionId))}
-                onQuote={jump}
-                onEdit={(edit) => {
-                  const { chapterId, start, current } = edit;
-                  jump(`edit:${edit.id}`, { chapterId, start, end: start + current.length, text: current });
-                }}
-                onChapter={turnTo}
-              />
+          </Glass>
+        ) : (
+          <button type="button" className="glass reopen" onClick={() => setOpen(true)}>
+            {tab}
+          </button>
+        )}
+
+        {(unsaved || problem) && (
+          <div className="glass notice" role="alert">
+            <p>{unsaved ? `刚写的还没存上，会一直重试。${unsaved}` : problem}</p>
+            {!unsaved && (
+              <button type="button" className="quiet" onClick={() => onProblem("")}>
+                知道了
+              </button>
             )}
           </div>
-        </Glass>
-      ) : (
-        <button type="button" className="glass reopen" onClick={() => setOpen(true)}>
-          {tab}
-        </button>
-      )}
-
-      {(unsaved || problem) && (
-        <div className="glass notice" role="alert">
-          <p>{unsaved ? `刚写的还没存上，会一直重试。${unsaved}` : problem}</p>
-          {!unsaved && (
-            <button type="button" className="quiet" onClick={() => onProblem("")}>
-              知道了
-            </button>
-          )}
-        </div>
-      )}
-      <Glass className="tally" bezel={18} strength={60} frost={6}>
-        <span>
-          {chapters.length} 章，{total} 字
-        </span>
-        {onBranch && <span>{growth(onBranch)}</span>}
-        <span>
-          {unsaved ? "没存上" : `${archived > 0 ? "已存档" : "已保存"} ${timeOf(view.savedAt)}`}
-        </span>
-        {progress && progress.total > 0 && (tab !== "故事资料" || !open) && (
-          <span>
-            正在读 {progress.done} / {progress.total} 章
-          </span>
         )}
-        {work.calls > 0 && <span>AI 已调用 {work.calls} 次</span>}
-      </Glass>
+        <Glass className="tally" bezel={18} strength={60} frost={6}>
+          <span>
+            {chapters.length} 章，{total} 字
+          </span>
+          {onBranch && <span>{growth(onBranch)}</span>}
+          <span>
+            {unsaved ? "没存上" : `${archived > 0 ? "已存档" : "已保存"} ${timeOf(view.savedAt)}`}
+          </span>
+          {progress && progress.total > 0 && (tab !== "故事资料" || !open) && (
+            <span>
+              正在读 {progress.done} / {progress.total} 章
+            </span>
+          )}
+          {work.calls > 0 && <span>AI 已调用 {work.calls} 次</span>}
+        </Glass>
 
-      {first && (
-        <FirstRead
-          bookName={id}
-          chapters={chapters.length}
-          chars={total}
-          choice={choice}
-          picker={picker}
-          onAgree={(destination) => {
-            agreed.add(destination);
-            onFirstDone();
-            setTab("故事资料");
-            setOpen(true);
-            read(view.story.unread, { service: choice, agreedTo: destination });
-          }}
-          onRefuse={onFirstDone}
-        />
-      )}
-      {asking && <Consent {...asking} />}
-      {forking &&
-        (seeds.length >= MAX_SEEDS ? (
-          <Full
-            seeds={seeds}
-            onOpen={(branch) => {
-              setForking(null);
-              openBranch(branch);
+        {first && (
+          <FirstRead
+            bookName={id}
+            chapters={chapters.length}
+            chars={total}
+            choice={choice}
+            picker={picker}
+            onAgree={(destination) => {
+              agreed.add(destination);
+              onFirstDone();
+              setTab("故事资料");
+              setOpen(true);
+              read(view.story.unread, { service: choice, agreedTo: destination });
             }}
-            onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
-            onClose={() => setForking(null)}
+            onRefuse={onFirstDone}
           />
-        ) : (
-          <Fork
-            from={nameOf(view.branch)}
-            chapter={current.title}
-            question={forking.question}
-            onDone={(title, hint) => {
-              setForking(null);
-              goTo(() => api.forkBranch(id, { branch: latest.current.branch, title, chapterId: current.id, questionId: forking.question?.id, hint }));
+        )}
+        {asking && <Consent {...asking} />}
+        {forking &&
+          (seeds.length >= MAX_SEEDS ? (
+            <Full
+              seeds={seeds}
+              onOpen={(branch) => {
+                setForking(null);
+                openBranch(branch);
+              }}
+              onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
+              onClose={() => setForking(null)}
+            />
+          ) : (
+            <Fork
+              from={nameOf(view.branch)}
+              chapter={current.title}
+              question={forking.question}
+              onDone={(title, hint) => {
+                setForking(null);
+                goTo(() => api.forkBranch(id, { branch: latest.current.branch, title, chapterId: current.id, questionId: forking.question?.id, hint }));
+              }}
+              onClose={() => setForking(null)}
+            />
+          ))}
+        {exporting && (
+          <Export
+            name={nameOf(exporting)}
+            onDone={(format) => {
+              setExporting(null);
+              download(exporting, format);
             }}
-            onClose={() => setForking(null)}
+            onClose={() => setExporting(null)}
           />
-        ))}
-      {exporting && (
-        <Export
-          name={nameOf(exporting)}
-          onDone={(format) => {
-            setExporting(null);
-            download(exporting, format);
-          }}
-          onClose={() => setExporting(null)}
-        />
-      )}
-      {archives && (
-        <Archives
-          archives={archives}
-          folder={view.folder}
-          busy={busy}
-          onRestore={(archiveId) => {
-            setArchives(null);
-            act(() => api.restoreArchive(id, archiveId));
-          }}
-          onClose={() => setArchives(null)}
-        />
-      )}
-    </div>
+        )}
+        {listing && (
+          <Dialog title={`请朋友试读${nameOf(listing)}`} onClose={() => setListing(null)}>
+            <ReadingList branch={listing} />
+            <div className="actions">
+              <button type="button" className="button" onClick={() => setListing(null)}>
+                关闭
+              </button>
+            </div>
+          </Dialog>
+        )}
+        {trial?.kind === "card" && (
+          <MakeCard
+            bookName={id}
+            branch={trial.branch}
+            currentId={current.id}
+            load={(branch) => saver.flush().then(() => api.cardFor(id, branch))}
+            onCopied={async (branch, chapterIds) => show(await api.makeCard(id, branch, chapterIds))}
+            onClose={() => setTrial(null)}
+          />
+        )}
+        {trial?.kind === "record" && (
+          <Record
+            branch={trial.branch}
+            reading={trial.reading}
+            onDone={async (recording) => {
+              await saver.flush();
+              show(await api.recordReading(id, recording));
+              setTrial(null);
+            }}
+            onClose={() => setTrial(null)}
+          />
+        )}
+        {archives && (
+          <Archives
+            archives={archives}
+            folder={view.folder}
+            busy={busy}
+            onRestore={(archiveId) => {
+              setArchives(null);
+              act(() => api.restoreArchive(id, archiveId));
+            }}
+            onClose={() => setArchives(null)}
+          />
+        )}
+      </div>
+    </Readers>
   );
 }

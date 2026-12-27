@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { ALIVE_CHARS, MAIN, MAX_BRANCH_NAME, MAX_OWN_QUESTION, MAX_PUSHES, MAX_SEEDS, PUSH_NAMES } from "./config.ts";
-import { NotYetError } from "./errors.ts";
+import { ALIVE_CHARS, MAIN, MAX_BRANCH_NAME, MAX_OWN_QUESTION, MAX_PUSHES, MAX_READER_CHARS, MAX_READING_CHARS, MAX_SEEDS, PUSH_NAMES } from "./config.ts";
+import { NotYetError, UsageError } from "./errors.ts";
 import { Edit } from "./revise.ts";
 import { GapType } from "./schema.ts";
 
@@ -33,7 +33,7 @@ export type Question = z.infer<typeof Question>;
 export const Basis = z.enum(["reader", "self"]);
 export type Basis = z.infer<typeof Basis>;
 /** 决定一条枝的去留时，作者写的理由 */
-export type Why = { basis: Basis; reason: string };
+export type Why = { basis: Basis; reason: string; /** 依据是读者反应时，是哪几条试读记录 */ readingIds?: string[] };
 
 /** 一条枝。长在问题下面，或者直接长在主稿、另一条枝上 */
 export const Branch = z.object({
@@ -57,7 +57,7 @@ export const Branch = z.object({
     .object({
       basis: Basis.default("self"),
       reason: z.string().min(1),
-      readingIds: z.array(z.string()).default([]), // 依据哪几条试读记录，M5 才有
+      readingIds: z.array(z.string()).default([]), // 依据哪几条试读记录。M5 之前做的决定没有
       at: z.string(),
       was: z.enum(["seed", "alive"]).optional(),
     })
@@ -74,10 +74,36 @@ export type Branch = z.infer<typeof Branch>;
 export const grow = (branch: Branch): Branch =>
   branch.status === "seed" && branch.written >= ALIVE_CHARS ? { ...branch, status: "alive" } : branch;
 
+/** 做过的一张试读卡：发给朋友的是哪条枝、哪次存档、哪几章 */
+export const Card = z.object({ id: z.string().min(1), branchId: z.string().min(1), commit: z.string(), titles: z.array(z.string()), at: z.string() });
+export type Card = z.infer<typeof Card>;
+
+/** 朋友读完说了什么。只存代号，不存真名和联系方式 */
+export const Reading = z.object({
+  id: z.string().min(1),
+  /** 读的是哪条枝；主稿是 "main" */
+  branchId: z.string().min(1),
+  /** 读的是哪一次存档 */
+  commit: z.string(),
+  reader: z.string().min(1).max(MAX_READER_CHARS),
+  stoppedAt: z.string(),
+  heroWants: z.string(),
+  wantsMore: z.enum(["yes", "no", "unsure"]),
+  words: z.string(),
+  at: z.string(),
+});
+export type Reading = z.infer<typeof Reading>;
+
 const Node = z.discriminatedUnion("kind", [Question, Branch.transform(grow)]);
-export const Tree = z.object({ version: z.literal(1), current: z.string(), nodes: z.array(Node) });
+export const Tree = z.object({
+  version: z.literal(1),
+  current: z.string(),
+  nodes: z.array(Node),
+  readings: z.array(Reading).default([]),
+  cards: z.array(Card).default([]),
+});
 export type Tree = z.infer<typeof Tree>;
-export const EMPTY_TREE: Tree = { version: 1, current: MAIN, nodes: [] };
+export const EMPTY_TREE: Tree = { version: 1, current: MAIN, nodes: [], readings: [], cards: [] };
 
 export const branchesOf = ({ nodes }: Tree) => nodes.filter((node) => node.kind === "branch");
 export const questionsOf = ({ nodes }: Tree) => nodes.filter((node) => node.kind === "question");
@@ -121,6 +147,17 @@ export function needSeedRoom(tree: Tree): void {
   throw new NotYetError(`已经有 ${seeds.length} 颗种子了：${names}。先把其中一条写满 ${ALIVE_CHARS} 字，或者搁置一条，再开新的。`);
 }
 
+/** 作者填好的一条试读记录。只认代号，不收联系方式 */
+export function checkReading({ reader, stoppedAt, heroWants, wantsMore, words }: Reply): Reply {
+  const [name, ...said] = [reader, stoppedAt, heroWants, words].map((text) => text.trim()) as [string, string, string, string];
+  if (name === "" || name.length > MAX_READER_CHARS) throw new UsageError(`给试读的人写一个代号，最多 ${MAX_READER_CHARS} 个字。`);
+  if (/\d{5,}|@|https?:/i.test(name)) throw new UsageError("只写代号，不要写电话、邮箱或微信号。");
+  if (said.every((text) => text === "")) throw new UsageError("至少写下朋友的一句话。");
+  if (said.some((text) => text.length > MAX_READING_CHARS)) throw new UsageError(`每一栏最多 ${MAX_READING_CHARS} 个字，挑要紧的记。`);
+  return { reader: name, stoppedAt: said[0]!, heroWants: said[1]!, wantsMore, words: said[2]! };
+}
+export type Reply = Pick<Reading, "reader" | "stoppedAt" | "heroWants" | "wantsMore" | "words">;
+
 /**
  * 稿子跟着资料改到哪一步了。这些都和正文有关，所以每条枝各记一份。
  * at 是那处修改记下的时间，对不上说明后来又改过，进度作废
@@ -138,4 +175,5 @@ export type BranchView = Pick<Branch, "id" | "parentId" | "title" | "startChapte
   /** 采用、搁置或留作枯枝的理由和依据 */
   reason: string | null;
   basis: Basis | null;
+  readingIds: string[];
 };

@@ -913,7 +913,7 @@ textarea {
 .panes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: auto auto repeat(var(--rows), auto) 1fr;
+  grid-template-rows: auto auto repeat(var(--rows), auto) auto 1fr;
   gap: 0 18px;
   min-height: min(520px, 60vh);
   margin-top: 16px;
@@ -1034,6 +1034,60 @@ textarea {
 .fold p {
   padding: 4px 0;
   color: var(--ink-soft);
+}
+/* 朋友读过之后说的 */
+.readings {
+  display: grid;
+  gap: 12px;
+}
+.readings ul {
+  display: grid;
+  gap: 12px;
+}
+.readings li,
+.heard label {
+  overflow-wrap: anywhere;
+}
+.readings li + li {
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in oklab, var(--ink-soft), transparent 78%);
+}
+.readings .row,
+.heard .quiet {
+  margin-left: -10px;
+}
+.readings .small {
+  margin-left: 10px;
+}
+.heard,
+.chosen {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.heard legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.heard label,
+.chosen label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.heard input,
+.chosen input {
+  flex: none;
+  accent-color: var(--action);
+}
+.chosen {
+  max-height: 26vh;
+  overflow: auto;
 }
 .notes-found {
   display: grid;

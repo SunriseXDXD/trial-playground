@@ -31,6 +31,12 @@ export const MAX_CHANGE_CHARS = 10_000; // 影响检查时，最多带多少字�
 export const ALIVE_CHARS = 300; // 枝条新写多少字，就从种子变成活枝
 export const MAX_SEEDS = 3; // 同时最多几颗种子
 
+/** 请朋友试读时问的三个问题 */
+export const READING_QUESTIONS = ["你读到哪里想停下来？", "你觉得主角现在最想要什么？", "你想不想看下一章？"] as const;
+export const MAX_READER_CHARS = 20; // 试读人的代号最多多少字
+export const MAX_READING_CHARS = 2000; // 试读记录里一栏最多多少字
+export const READ_PER_MINUTE = 400; // 估计朋友一分钟读多少字
+
 /** 两个问题的相似度达到多少算重复（0 到 1） */
 export const REPEAT_SIMILARITY = 0.6;
 

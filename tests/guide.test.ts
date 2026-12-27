@@ -279,7 +279,7 @@ describe("种子和活枝", () => {
     const nodes = tree.nodes.map(({ status, answer, hint, decision, ...old }: Record<string, unknown>, i: number) => ({ ...old, written: i * 300 }));
     writeFileSync(file, JSON.stringify({ ...tree, nodes }));
     expect((await shelf.library.view(id)).branches).toMatchObject([
-      { status: "seed", answer: null, hint: null, reason: null, basis: null },
+      { status: "seed", answer: null, hint: null, reason: null, basis: null, readingIds: [] },
       { status: "alive", written: 300 },
     ]);
   });

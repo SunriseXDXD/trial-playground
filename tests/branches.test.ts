@@ -25,7 +25,7 @@ describe("开枝和切换", () => {
     expect(view.branches).toEqual([
       {
         ...{ id: view.branch, parentId: MAIN, title: "他没有回头", startChapterId: "c3", written: 0, savedAt: expect.any(String) },
-        ...{ status: "seed", answer: null, hint: null, reason: null, basis: null },
+        ...{ status: "seed", answer: null, hint: null, reason: null, basis: null, readingIds: [] },
       },
     ]);
   });

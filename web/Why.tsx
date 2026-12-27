@@ -1,35 +1,45 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_ANSWER_CHARS } from "../src/config.ts";
-import type { Basis, BranchView, Why } from "../src/tree.ts";
+import type { Basis, BranchView, Reading, Why } from "../src/tree.ts";
 import { Dialog } from "./dialogs.tsx";
+import { PickReadings } from "./Reading.tsx";
 
 export const BASIS_NAMES: Record<Basis, string> = { reader: "读者反应", self: "我自己的判断" };
 
 /** 去留的理由，写给以后的自己看 */
-export const whyOf = ({ reason, basis }: BranchView) => reason && `${BASIS_NAMES[basis!]}，${reason}`.replace(/([^。！？!?…])$/, "$1。");
+export function whyOf({ reason, basis, readingIds }: BranchView, readings: Reading[]): string | null {
+  const names = [...new Set(readings.filter((r) => readingIds.includes(r.id)).map((r) => r.reader))].join("、");
+  return reason && `${BASIS_NAMES[basis!]}${names && `（${names}）`}，${reason}`.replace(/([^。！？!?…])$/, "$1。");
+}
 
 /** 表单里填好的理由和依据 */
 export function readWhy(form: HTMLFormElement): Why {
   const data = new FormData(form);
-  return { basis: data.get("basis") as Basis, reason: String(data.get("reason")) };
+  return { basis: data.get("basis") as Basis, reason: String(data.get("reason")), readingIds: data.getAll("reading").map(String) };
 }
 
-/** 填理由和依据的两栏。两栏都要填，浏览器会提醒 */
-export function WhyFields({ ask, reason, onReason }: { ask: string; reason?: string; onReason?: (reason: string) => void }) {
+type FieldsProps = { branch: string; ask: string; reason?: string; onReason?: (reason: string) => void };
+
+/** 填理由和依据的几栏。没填完，浏览器会提醒 */
+export function WhyFields({ branch, ask, reason, onReason }: FieldsProps) {
   const [basis, setBasis] = useState<Basis | null>(null);
+  const [heard, setHeard] = useState(0);
+  const reader = useRef<HTMLInputElement>(null);
+  useEffect(() => reader.current!.setCustomValidity(basis === "reader" && heard === 0 ? "至少选一条试读记录，或者改选「我自己的判断」。" : ""), [basis, heard]);
   return (
     <>
       <fieldset className="basis">
         <legend className="hint">依据是什么？</legend>
         {(Object.keys(BASIS_NAMES) as Basis[]).map((key) => (
           <label key={key}>
-            <input type="radio" name="basis" value={key} required onChange={() => setBasis(key)} />
+            <input ref={key === "reader" ? reader : undefined} type="radio" name="basis" value={key} required onChange={() => setBasis(key)} />
             {BASIS_NAMES[key]}
           </label>
         ))}
       </fieldset>
+      {basis === "reader" && <PickReadings branch={branch} onCount={setHeard} />}
       <label className="field">
-        <span>{basis === "reader" ? "谁看了，怎么说的？只写代号，不写真名" : ask}</span>
+        <span>{ask}</span>
         <input
           name="reason"
           className="own"
@@ -66,7 +76,7 @@ export function PutAway({ branch, as, more = "", onDone, onClose }: Props) {
           onDone(readWhy(event.currentTarget));
         }}
       >
-        <WhyFields ask={ask} />
+        <WhyFields branch={branch.id} ask={ask} />
         <div className="actions">
           <button type="submit" className="button primary">
             {done}

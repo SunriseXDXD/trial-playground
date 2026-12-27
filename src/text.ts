@@ -1,3 +1,5 @@
+import { READ_PER_MINUTE, READING_QUESTIONS } from "./config.ts";
+
 export type Chapter = { id: string; title: string; text: string };
 
 /** 先严格按 UTF-8 解码，失败再按 GB18030。很多中文旧稿是 GBK 编码。 */
@@ -66,6 +68,23 @@ export const NEW_TITLE = "新的一章";
 export function joinChapters(before: Chapter, after: Chapter): Chapter {
   const title = after.title === NEW_TITLE ? "" : after.title;
   return { ...before, text: [before.text.trimEnd(), [title, after.text].filter(Boolean).join("\n")].filter(Boolean).join("\n\n") };
+}
+
+/** 发给朋友的试读卡：说明、节选正文、三个问题 */
+export function composeCard(bookName: string, chapters: Pick<Chapter, "title" | "text">[]): string {
+  const count = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
+  return [
+    `《${bookName}》试读`,
+    [
+      `谢谢你愿意先看。下面是我正在写的小说里的一段，共 ${count} 字，读完大约 ${Math.ceil(count / READ_PER_MINUTE) || 1} 分钟。`,
+      "读完请回答最后的三个问题，每题一两句话就好。怎么想就怎么说，不用客气。",
+      "还没有写完，请先不要转给别人。",
+    ].join("\n"),
+    "——————",
+    ...chapters.map(({ title, text }) => `${title}\n\n${text}`),
+    "——————",
+    READING_QUESTIONS.map((question, i) => `${i + 1}. ${question}`).join("\n"),
+  ].join("\n\n");
 }
 
 const DIGITS = "零一二三四五六七八九";

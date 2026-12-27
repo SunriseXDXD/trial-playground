@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useContext, useEffect, useRef, useState } from "react";
 import type { Purpose } from "../src/ai/services.ts";
 import type { Choice, Step } from "../src/adopt.ts";
 import type { Adopting, BookView, Comparison } from "../src/book.ts";
@@ -10,6 +10,7 @@ import { growth } from "./Branches.tsx";
 import type { Drafts, Status } from "./Guide.tsx";
 import { Beside, Changes } from "./Changes.tsx";
 import { alignRows, besides } from "./passages.ts";
+import { Readers, ReadingList } from "./Reading.tsx";
 import { takeTurns } from "./turns.ts";
 import { PutAway, type Putting, readWhy, WhyFields, whyOf } from "./Why.tsx";
 
@@ -187,6 +188,7 @@ type PaneProps = Pick<Actions, "onOpen" | "onSee" | "onRestore"> & {
 /** 一条枝：改过哪几章，下面决定去留 */
 function Pane({ branch, group, compared: { comparison, problem }, rows, missing, nameOf, onChoose, onOpen, onSee, onRestore, onStart, onPutting }: PaneProps) {
   const { id, title, status, answer, hint } = branch;
+  const { readings } = useContext(Readers);
   const nothing = comparison !== null && comparison.steps.length === 0 && !comparison.moved;
   const changed = new Map(comparison?.changed.map((c) => [(c.after ?? c.before)!.id, c]));
   return (
@@ -209,7 +211,7 @@ function Pane({ branch, group, compared: { comparison, problem }, rows, missing,
         <p className="hint">{growth(branch)}</p>
       </header>
       <div className="about">
-        {status !== "seed" && status !== "alive" && <p>理由：{whyOf(branch)}</p>}
+        {status !== "seed" && status !== "alive" && <p>理由：{whyOf(branch, readings)}</p>}
         {answer && (
           <p>
             <span className="hint">你的答案</span> <span className="own">{answer}</span>
@@ -249,6 +251,10 @@ function Pane({ branch, group, compared: { comparison, problem }, rows, missing,
           </div>
         );
       })}
+      <div className="chapter-cell">
+        <h3>朋友读过之后</h3>
+        <ReadingList branch={id} />
+      </div>
       <footer>
         {status !== "adopted" && (
           <button type="button" className="small" disabled={!comparison || nothing} onClick={onStart}>
@@ -383,7 +389,7 @@ function Adopt({ book, branch, comparison, into, drafts, onCompared, onStale, on
 
         <section className="fields">
           <h2>为什么采用它</h2>
-          <WhyFields ask="写一句，以后回来看得懂" reason={drafts[whyKey]} onReason={(text) => on.onDraft(whyKey, text)} />
+          <WhyFields branch={branch.id} ask="写一句，以后回来看得懂" reason={drafts[whyKey]} onReason={(text) => on.onDraft(whyKey, text)} />
           <div className="actions">
             <button type="submit" className="button primary">
               采用

@@ -1,10 +1,11 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useContext, useState } from "react";
 import { ALIVE_CHARS, MAIN, MAX_BRANCH_NAME, MAX_SEEDS } from "../src/config.ts";
 import type { Chapter } from "../src/text.ts";
 import type { BranchView, Question, Why } from "../src/tree.ts";
 import { Dialog, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
 import { isWithered, pathTo } from "./passages.ts";
+import { Readers } from "./Reading.tsx";
 import { PutAway, whyOf } from "./Why.tsx";
 
 /** 种子要写满 300 字，所以写明还差多少 */
@@ -96,6 +97,11 @@ type TreeProps = {
 /** 树页：主稿、问题和所有枝条。点枝条就打开它；点问题去比较它下面的枝条，还没有枝条的回到提它的地方 */
 export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion, onConverge, onExport, onPark, onUnpark }: TreeProps) {
   const [parking, setParking] = useState<BranchView | null>(null);
+  const { readings } = useContext(Readers);
+  const heard = (id: string) => {
+    const count = readings.filter((r) => r.branchId === id).length;
+    return count > 0 && `${count} 条试读。`;
+  };
   const titleOf = (chapterId: string) => chapters.find((c) => c.id === chapterId)?.title;
   const row = (id: string, title: string, about: ReactNode, tools?: ReactNode) => (
     <div className="limb" data-current={id === branch || undefined}>
@@ -123,7 +129,8 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
           b.id,
           b.title,
           <>
-            {growth(b)}。{put && `理由：${whyOf(b)}`}
+            {growth(b)}。{put && `理由：${whyOf(b, readings)}`}
+            {heard(b.id)}
             {start && `从「${start}」分出去，`}
             {timeOf(b.savedAt)}
             {"\u00a0"}保存
@@ -189,7 +196,13 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
   return (
     <main className="manuscript tree" aria-label="树">
       <article>
-        {row(MAIN, "主稿", "现在认定的版本")}
+        {row(
+          MAIN,
+          "主稿",
+          <>
+            现在认定的版本。{heard(MAIN)}
+          </>,
+        )}
         {under(MAIN)}
         {branches.length === 0 && (
           <p className="hint">还没有枝条。写到拿不准的地方，点上面的「开枝试写」，在枝条上试着写。写成什么样，主稿都不会变。</p>

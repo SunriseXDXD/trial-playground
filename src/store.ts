@@ -118,6 +118,9 @@ async function snapshot(book: string, ref = "HEAD"): Promise<Map<string, string>
   return saved;
 }
 
+/** 一条线最后一次存档的编号 */
+export const headOf = (book: string, ref: string): Promise<string> => git.resolveRef({ fs, dir: manuscript(book), ref });
+
 /** 从现在的存档分出一条新线，返回分出来的那次存档 */
 export async function fork(book: string, ref: string): Promise<string> {
   const at = { fs, dir: manuscript(book) };

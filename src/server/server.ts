@@ -10,7 +10,7 @@ import { openLibrary } from "../book.ts";
 import { NotYetError, UsageError } from "../errors.ts";
 import { formatDropped } from "../probe/probe.ts";
 import { Change } from "../story.ts";
-import { Basis, PushKind } from "../tree.ts";
+import { Basis, PushKind, Reading } from "../tree.ts";
 
 const PAGE = fileURLToPath(new URL("../../dist/", import.meta.url));
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
@@ -35,7 +35,12 @@ const Arrange = z.discriminatedUnion("action", [
 ]);
 const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string(), questionId: z.string().optional(), hint: z.string().optional() });
 /** 决定一条枝的去留：理由和依据都要写 */
-const Decide = OnBranch.extend({ basis: Basis, reason: z.string() });
+const Decide = OnBranch.extend({ basis: Basis, reason: z.string(), readingIds: z.array(z.string()).optional() });
+const MakeCard = OnBranch.extend({ chapterIds: z.array(z.string()) });
+const Record = OnBranch.extend({
+  ...{ cardId: z.string().optional(), readingId: z.string().optional() },
+  ...{ reader: z.string(), stoppedAt: z.string(), heroWants: z.string(), words: z.string(), wantsMore: Reading.shape.wantsMore },
+});
 const Adopt = Decide.extend({
   stamp: z.string(),
   choices: z.record(
@@ -150,6 +155,10 @@ export function buildServer({
     return library.wither(params.id, branch, why);
   });
   server.post<Book>("/api/books/:id/branches/unpark", async ({ params, body }) => library.unpark(params.id, OnBranch.parse(body).branch));
+
+  server.get<Book>("/api/books/:id/cards", async ({ params, query }) => library.cardFor(params.id, OnBranch.parse(query).branch));
+  server.post<Book>("/api/books/:id/cards", async ({ params, body }) => library.makeCard(params.id, MakeCard.parse(body)));
+  server.post<Book>("/api/books/:id/readings", async ({ params, body }) => library.recordReading(params.id, Record.parse(body)));
 
   server.post<Book>("/api/books/:id/questions/own", async ({ params, body }) => library.ownQuestion(params.id, Own.parse(body)));
   server.post<Book>("/api/books/:id/questions/answer", async ({ params, body }) => {

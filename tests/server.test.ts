@@ -291,6 +291,23 @@ describe("书和故事资料", () => {
     expect((await post(server, `${path}/${action}`, body)).statusCode).toBe(400);
   });
 
+  test("做试读卡、记一条试读、用它作依据，走完一遍", async () => {
+    const server = buildServer();
+    await open(server);
+    const { branch } = (await post(server, `${path}/branches`, { branch: "main", title: "试试", chapterId: "c1" })).json();
+    expect((await get(server, `${path}/cards?branch=${branch}`)).json()).toMatchObject({ chapters, suggested: [] });
+    const { cards } = (await post(server, `${path}/cards`, { branch, chapterIds: ["c1"] })).json();
+    const reply = { reader: "阿青", stoppedAt: "没停", heroWants: "", wantsMore: "yes", words: "" };
+    const { readings } = (await post(server, `${path}/readings`, { branch, cardId: cards[0].id, ...reply })).json();
+    expect(readings).toMatchObject([{ reader: "阿青", branchId: branch }]);
+    const why = { branch, basis: "reader", reason: "他想看下去" };
+    const alone = await post(server, `${path}/branches/park`, why);
+    expect([alone.statusCode, alone.json().message]).toEqual([400, expect.stringContaining("试读记录")]);
+    const parked = await post(server, `${path}/branches/park`, { ...why, readingIds: [readings[0].id] });
+    expect(parked.json().branches[0]).toMatchObject({ status: "parked", readingIds: [readings[0].id] });
+    expect((await post(server, `${path}/readings`, { branch, ...reply, wantsMore: "也许" })).statusCode).toBe(400);
+  });
+
   test("别的网页读不到书架，也改不了", async () => {
     const server = buildServer();
     await open(server);
