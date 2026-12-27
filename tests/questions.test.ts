@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { pickQuestions } from "../src/questions.ts";
 import type { GapCandidate } from "../src/schema.ts";
+import type { Character } from "../src/story.ts";
 import { decodeText, splitChapters } from "../src/text.ts";
 
 const chapters = splitChapters(decodeText(readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url))), "潮汐钟");
@@ -90,6 +91,17 @@ describe("问题筛选", () => {
     expect(questions.map((q) => q.type)).toEqual(["mismatch", "dropped", "motive"]);
     expect(questions[0]!.question).toBe(hand.question);
     expect(dropped).toEqual([]);
+  });
+
+  test("类型都一样时，优先问不同的人。有了故事资料才知道问的是谁", () => {
+    const person = (name: string, ...aliases: string[]): Character => ({ key: name, name, aliases, former: [], facts: [], last: null, mine: false });
+    const brother: GapCandidate = { ...ticket, question: "弟弟抄下的数字，是想让谁看见？" };
+    const brotherAgain: GapCandidate = { type: "mismatch", question: "弟弟那天为什么没有去送她？", quotes: [{ chapterId: "c3", text: "走出考场时雨停了" }] };
+    const sister: GapCandidate = { type: "mismatch", question: "林岚把信塞进去的时候，在怕谁看见？", quotes: letter.quotes };
+    const all = [hand, brother, brotherAgain, sister];
+    const chosen = (people?: Character[]) => pickQuestions(all, chapters, [], people).questions.map((q) => q.question);
+    expect(chosen([person("阿照", "弟弟"), person("林岚")])).toEqual([hand.question, sister.question, brother.question]);
+    expect(chosen()).toEqual([hand.question, brother.question, brotherAgain.question]);
   });
 
   test("类型都一样时，优先出处不同的", () => {

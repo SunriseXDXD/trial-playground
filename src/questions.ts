@@ -2,8 +2,10 @@ import { type AiReply, complete, type Provider } from "./ai/complete.ts";
 import { buildGapRequest } from "./ai/prompts.ts";
 import { ADVICE_WORDS, MAX_QUESTION_CHARS, MAX_QUESTIONS, REPEAT_SIMILARITY } from "./config.ts";
 import type { Known } from "./manuscript.ts";
+import { namesOf } from "./names.ts";
 import { checkQuote, type LocatedQuote } from "./quotes.ts";
 import { GapAnswer, type GapCandidate, type GapType } from "./schema.ts";
+import type { Character } from "./story.ts";
 import type { Chapter } from "./text.ts";
 
 export type CheckedQuestion = { type: GapType; question: string; quotes: LocatedQuote[] };
@@ -44,6 +46,7 @@ export function pickQuestions(
   candidates: GapCandidate[],
   chapters: Chapter[],
   asked: string[] = [],
+  people: Character[] = [],
 ): { questions: CheckedQuestion[]; dropped: DropReason[] } {
   const passed: CheckedQuestion[] = [];
   const dropped: DropReason[] = [];
@@ -58,11 +61,19 @@ export function pickQuestions(
     else passed.push({ type: candidate.type, question, quotes });
   }
 
-  // AI 已经按“最能让作者想动笔”排过序。每次取类型没出现过的，其次取出处没出现过的，再其次按原来的顺序。
+  /** 问的是谁。没有故事资料时都一样，不影响挑选 */
+  const about = ({ question, quotes }: CheckedQuestion) => {
+    const said = [question, ...quotes.map((q) => q.text)].join("\n");
+    return people.filter((c) => namesOf(c).some((name) => said.includes(name))).map((c) => c.key).join("\n");
+  };
+
+  // AI 已经按“最能让作者想动笔”排过序。每次取类型没出现过的，其次问不同的人，再其次取出处没出现过的，最后按原来的顺序。
   const questions: CheckedQuestion[] = [];
   while (questions.length < MAX_QUESTIONS && passed.length > 0) {
     const score = (q: CheckedQuestion) =>
-      (questions.some((p) => p.type === q.type) ? 0 : 2) + (questions.some((p) => overlaps(p, q)) ? 0 : 1);
+      (questions.some((p) => p.type === q.type) ? 0 : 4) +
+      (questions.some((p) => about(p) === about(q)) ? 0 : 2) +
+      (questions.some((p) => overlaps(p, q)) ? 0 : 1);
     const best = passed.reduce((a, b) => (score(b) > score(a) ? b : a));
     questions.push(...passed.splice(passed.indexOf(best), 1));
   }
@@ -74,5 +85,5 @@ export type Found = { questions: CheckedQuestion[]; dropped: DropReason[]; repli
 /** 找一次问题：问 AI、核对出处、筛选。known 和 story 是整理好的故事资料，没有就只读正文 */
 export async function findQuestions(chapters: Chapter[], provider: Provider, asked: string[] = [], known?: Known, story = ""): Promise<Found> {
   const { value, replies } = await complete(provider, buildGapRequest(chapters, asked, known, story), GapAnswer);
-  return { ...pickQuestions(value.items, chapters, asked), replies };
+  return { ...pickQuestions(value.items, chapters, asked, known?.story.characters), replies };
 }
