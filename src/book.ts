@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
 import { buildMergeRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
-import { ARCHIVE_EVERY, MAX_REVISE_CHAPTERS } from "./config.ts";
+import { ARCHIVE_EVERY, MAX_BRANCH_NAME, MAX_REVISE_CHAPTERS } from "./config.ts";
 import { UsageError } from "./errors.ts";
+import { writtenChars } from "./diff.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
 import { candidateChapters, checkRevisions, Edit, reanchor, replaceIn } from "./revise.ts";
 import { MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
@@ -19,11 +20,30 @@ import {
   findNames,
   Names,
   namesOf,
+  reviewOf,
   type Story,
   toNames,
 } from "./story.ts";
-import { archive, type Archive, chaptersAt, hashOf, isBook, listArchives, readChapters, readData, savedAt, writeChapters, writeData } from "./store.ts";
+import {
+  archive,
+  type Archive,
+  chaptersAt,
+  checkout,
+  dropData,
+  fork,
+  hashOf,
+  isBook,
+  listArchives,
+  readChapters,
+  readData,
+  savedAt,
+  writeChapters,
+  writeData,
+} from "./store.ts";
 import { type Chapter, countChars, fingerprint, isChapterTitle, joinChapters, lastSentence, NEW_TITLE, nextTitle } from "./text.ts";
+import { type BranchView, EMPTY_TREE, MAIN, NO_PROGRESS, Progress, refOf, Tree } from "./tree.ts";
+
+export { MAIN };
 
 /** 页面看到的一本书 */
 export type BookView = {
@@ -35,6 +55,7 @@ export type BookView = {
   savedAt: string;
   /** 正在写的是哪条枝；主稿是 "main" */
   branch: string;
+  branches: BranchView[];
   chapters: Chapter[];
   story: Story;
   /** 整理过之后又改过的章节。资料还是以前的 */
@@ -77,6 +98,7 @@ const ExtractFile: z.ZodType<Extract> = z.object({
 
 type State = {
   book: string;
+  tree: Tree;
   chapters: Chapter[];
   extracts: Map<string, Extract>;
   /** 每一章的资料是从哪一份正文整理出来的。写作时正文一直在变，资料先用旧的 */
@@ -180,9 +202,6 @@ function needsMerge({ extracts, names }: Pick<State, "extracts" | "names">): boo
 const remaining = (correction: Correction, { story, chapters }: State) =>
   correction.review === "pending" ? candidateChapters(correction, story, chapters).filter((id) => !correction.checked.includes(id)) : [];
 
-/** 主稿 */
-export const MAIN = "main";
-
 /** 存在本机的书。同一时间只做一件会改动文件的事 */
 export function openLibrary(root: string) {
   let last: Promise<unknown> = Promise.resolve();
@@ -193,23 +212,71 @@ export function openLibrary(root: string) {
     return result;
   }
 
-  function locate(id: string): string {
+  async function locate(id: string): Promise<string> {
     // 只认书架上真有的名字，不能用编号去读别的文件夹
     const known = fs.existsSync(root) && fs.readdirSync(root).includes(id);
     if (!known || !isBook(join(root, id))) throw new UsageError("找不到这本书。它可能被移走或改名了。");
-    return join(root, id);
+    const book = join(root, id);
+    // 上次切换到一半断了，接着换完
+    const unfinished = readData(book, "switching.json", z.object({ to: z.string() }).nullable(), null);
+    if (unfinished) await arrive(book, unfinished.to);
+    return book;
+  }
+
+  const readTree = (book: string) => readData(book, "tree.json", Tree, EMPTY_TREE);
+  const writeTree = (book: string, tree: Tree, options?: { backup: boolean }) => writeData(book, "tree.json", tree, options);
+  const readCorrections = (book: string) => readData(book, "corrections.json", z.array(Correction), []);
+
+  /** 开枝时的正文不会变，记住最近用到的一份，不用每次都从存档里读 */
+  let base: { commit: string; chapters: Chapter[] } | null = null;
+  /** 正在写的这条枝新写了多少字 */
+  async function writtenOn(book: string, { current, nodes }: Tree, chapters: Chapter[]): Promise<number> {
+    const branch = nodes.find((b) => b.id === current);
+    if (!branch) return 0;
+    if (base?.commit !== branch.baseCommit) base = { commit: branch.baseCommit, chapters: await chaptersAt(book, branch.baseCommit) };
+    return writtenChars(base.chapters, chapters);
+  }
+
+  /** 离开现在这条枝之前：存档，记下它的进度 */
+  async function leave({ book, tree, chapters, corrections, edits, read }: State): Promise<{ tree: Tree; progress: Progress }> {
+    await archive(book, "自动存档");
+    const reviews = Object.fromEntries(corrections.map(({ id, at, review, checked }) => [id, { at, review, checked }]));
+    const progress = { edits, read, reviews };
+    writeData(book, `branches/${tree.current}.json`, progress);
+    const now = { written: await writtenOn(book, tree, chapters), savedAt: savedAt(book) };
+    return { tree: { ...tree, nodes: tree.nodes.map((b) => (b.id === tree.current ? { ...b, ...now } : b)) }, progress };
+  }
+
+  /** 换到另一条枝上。每一步都能重做，断在哪里，下次打开都从头再做一遍 */
+  async function arrive(book: string, to: string): Promise<void> {
+    writeData(book, "switching.json", { to });
+    await checkout(book, refOf(to));
+    const progress = readData(book, `branches/${to}.json`, Progress, NO_PROGRESS);
+    const corrections = readCorrections(book).map((c): Correction => {
+      const old = progress.reviews[c.id];
+      if (old?.at === c.at) return { ...c, review: old.review, checked: old.checked };
+      return { ...c, review: c.dismissed ? "done" : reviewOf(c), checked: [] }; // 在别的枝条上时改的，这边还没查过
+    });
+    const times = new Map(corrections.map((c) => [c.id, c.at]));
+    const edits = progress.edits.filter((e) => e.status !== "open" || times.get(e.correctionId) === progress.reviews[e.correctionId]?.at);
+    writeData(book, "corrections.json", corrections);
+    writeData(book, "edits.json", edits);
+    writeData(book, "read.json", progress.read);
+    writeTree(book, { ...readTree(book), current: to });
+    dropData(book, "switching.json");
+    const state = await load(book);
+    refreshRenames(state); // 改名要改的地方，按这条枝的正文重新找
+    save(state);
   }
 
   function compose(state: Omit<State, "story">): Story {
     return composeStory(state.chapters, state.extracts, state.names, state.corrections);
   }
 
-  function load(id: string): State {
-    const book = locate(id);
-    const chapters = readChapters(book);
-    const extracts = new Map<string, Extract>();
-    const read = readData<Record<string, string>>(book, "read.json", z.record(z.string(), z.string()), {});
+  /** 找出每一章的资料：先找和正文完全对得上的，没有再用以前的 */
+  function findExtracts(book: string, chapters: Chapter[], { extracts, read }: Pick<State, "extracts" | "read">): void {
     for (const { id, text } of chapters) {
+      extracts.delete(id);
       for (const hash of [hashOf(text), read[id]]) {
         const extract = hash && !extracts.has(id) && readData<Extract | null>(book, extractName(hash), ExtractFile, null);
         if (!extract) continue;
@@ -217,13 +284,23 @@ export function openLibrary(root: string) {
         read[id] = hash;
       }
     }
+  }
+
+  const open = async (id: string) => load(await locate(id));
+  function load(book: string): State {
+    const chapters = readChapters(book);
+    const found = {
+      extracts: new Map<string, Extract>(),
+      read: readData<Record<string, string>>(book, "read.json", z.record(z.string(), z.string()), {}),
+    };
+    findExtracts(book, chapters, found);
     const base = {
       book,
+      tree: readTree(book),
       chapters,
-      extracts,
-      read,
+      ...found,
       names: readData<Names | null>(book, "names.json", Names, null),
-      corrections: readData(book, "corrections.json", z.array(Correction), []),
+      corrections: readCorrections(book),
       edits: readData(book, "edits.json", z.array(Edit), []),
     };
     const state: State = { ...base, story: compose(base) };
@@ -239,25 +316,30 @@ export function openLibrary(root: string) {
     writeData(book, "read.json", read);
   }
 
-  async function show(id: string, calls = 0): Promise<BookView> {
-    const state = load(id);
-    const { book, chapters, story, edits, corrections } = state;
-    const open = corrections.map((c) => ({ correction: c, left: remaining(c, state) })).filter(({ left }) => left.length > 0);
-    const left = [...new Set(open.flatMap((o) => o.left))];
+  const show = async (id: string, calls = 0) => present(id, await open(id), calls);
+  async function present(id: string, state: State, calls = 0): Promise<BookView> {
+    const { book, tree, chapters, story, edits, corrections } = state;
+    const now = { written: await writtenOn(book, tree, chapters), savedAt: savedAt(book) };
+    const waiting = corrections.map((c) => ({ correction: c, left: remaining(c, state) })).filter(({ left }) => left.length > 0);
+    const left = [...new Set(waiting.flatMap((o) => o.left))];
     version = Math.max(version + 1, Date.now());
     return {
       id,
       version,
       folder: book,
-      savedAt: savedAt(book),
-      branch: MAIN,
+      savedAt: now.savedAt,
+      branch: tree.current,
+      branches: tree.nodes.map(({ id, parentId, title, startChapterId, written, savedAt }) => ({
+        ...{ id, parentId, title, startChapterId, written, savedAt },
+        ...(id === tree.current && now),
+      })),
       chapters,
       story,
       stale: chapters.filter((c) => c.text.trim() !== "" && isStale(state, c)).map((c) => c.id),
       edits,
       pending: {
-        changes: open.map(({ correction }) => ({ id: correction.id, text: describeChange(correction, story) })),
-        started: open.some(({ correction }) => correction.checked.length > 0),
+        changes: waiting.map(({ correction }) => ({ id: correction.id, text: describeChange(correction, story) })),
+        started: waiting.some(({ correction }) => correction.checked.length > 0),
         chapterIds: left.slice(0, MAX_REVISE_CHAPTERS),
         more: Math.max(left.length - MAX_REVISE_CHAPTERS, 0),
       },
@@ -319,8 +401,17 @@ export function openLibrary(root: string) {
   }
 
   /** 页面以为自己在写哪条枝。别的窗口切换过，就不能往现在这条上写 */
-  function stay(_state: State, branch: string): void {
-    if (branch !== MAIN) throw new UsageError("这本书在别的窗口里换到了另一条枝，刚写的几句还没存。请先把它们复制下来，再刷新页面。");
+  function stay({ tree }: State, branch: string): void {
+    if (branch !== tree.current) throw new UsageError("这本书在别的窗口里换到了另一条枝，刚写的几句还没存。请先把它们复制下来，再刷新页面。");
+  }
+
+  function known({ tree }: State, branch: string): void {
+    if (branch !== MAIN && !tree.nodes.some((b) => b.id === branch)) throw new UsageError("找不到这条枝。请刷新页面再试。");
+  }
+  async function move(state: State, to: string): Promise<void> {
+    const { tree } = await leave(state);
+    writeTree(state.book, tree);
+    await arrive(state.book, to);
   }
 
   const about = (state: State, correctionId: string) => {
@@ -350,7 +441,7 @@ export function openLibrary(root: string) {
     /** 存下作者写的字。写到硬盘上才算完成 */
     write: (id: string, { branch, chapters: written, archive: when }: Writing) =>
       exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
         stay(state, branch);
         const old = new Map(state.chapters.map((c) => [c.id, c]));
         if (written.some((c) => !old.has(c.id)))
@@ -358,23 +449,26 @@ export function openLibrary(root: string) {
         // 别的窗口或记事本里也改过这一章：那一份先存档，两份都找得到
         if (written.some((c) => c.was !== fingerprint(old.get(c.id)!) && fingerprint(c) !== fingerprint(old.get(c.id)!))) await archive(state.book, "改动之前");
         if (written.length > 0) {
-          state.chapters = state.chapters.map((c) => {
+          const before = state.chapters;
+          state.chapters = before.map((c) => {
             const next = written.find((w) => w.id === c.id);
             return next ? { id: c.id, title: next.title, text: next.text } : c;
           });
-          writeChapters(state.book, state.chapters);
+          writeChapters(state.book, state.chapters, before);
+          findExtracts(state.book, state.chapters.filter((c) => written.some((w) => w.id === c.id)), state);
           follow(state, { byHand: true });
+          state.story = compose(state);
           save(state);
         }
         const [latest] = await listArchives(state.book, 1);
         if (when || Date.now() - Date.parse(latest!.at) > ARCHIVE_EVERY) await archive(state.book, when === "manual" ? "手动存档" : "自动存档");
-        return show(id);
+        return present(id, state);
       }),
 
     /** 增删和调整章节 */
     arrange: (id: string, branch: string, how: Arrangement) =>
       exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
         stay(state, branch);
         const { chapters } = state;
         const at = chapters.findIndex((c) => c.id === (how.action === "add" ? how.after : how.chapterId));
@@ -448,16 +542,19 @@ export function openLibrary(root: string) {
       exclusive(async (): Promise<{ id: string; state: "new" | "same" | "different" | "updated" }> => {
         let id = folderName(name);
         if (fs.existsSync(join(root, id))) {
-          const book = join(root, id);
+          const book = isBook(join(root, id)) ? await locate(id) : join(root, id);
           const old = isBook(book) ? readChapters(book) : [];
+          const onBranch = readTree(book).current !== MAIN;
           // 分章的方式和空行不同不要紧，字都一样就是同一份
           const plain = (all: Chapter[]) => all.map((c) => c.title + c.text).join("").replace(/\s/g, "");
-          if (plain(old) === plain(chapters)) return { id, state: "same" };
+          if (plain(old) === plain(chapters) || (onBranch && plain(await chaptersAt(book, refOf(MAIN))) === plain(chapters))) return { id, state: "same" };
           if ((mode === "ask" || mode === "look") && old.length > 0) return { id, state: "different" };
           if (mode === "update" && old.length > 0) {
+            // 文件更新的是主稿，枝条不动
+            if (onBranch) await move(load(book), MAIN);
             await archive(book, "改动之前");
             // 标题一样的还是同一章，它的资料和修改才对得上
-            const free = [...old];
+            const free = readChapters(book);
             const updated = chapters.map((chapter) => {
               const at = free.findIndex((c) => c.title === chapter.title);
               return { ...chapter, id: at < 0 ? newId() : free.splice(at, 1)[0]!.id };
@@ -477,7 +574,7 @@ export function openLibrary(root: string) {
 
     /** 整理一章。没改过的章节用以前的结果，不再问 AI */
     async read(id: string, chapterId: string, provider: Provider): Promise<BookView> {
-      const before = await exclusive(async () => load(id));
+      const before = await exclusive(() => open(id));
       const chapter = before.chapters.find((c) => c.id === chapterId);
       if (!chapter) throw new UsageError("找不到这一章。");
       if (before.extracts.has(chapterId) && !isStale(before, chapter)) return exclusive(() => show(id));
@@ -491,9 +588,10 @@ export function openLibrary(root: string) {
         }),
       );
       return exclusive(async () => {
-        // 等 AI 的时候作者可能又写了几句。读到的照样留着，算旧的
-        const state = load(id);
-        const exact = state.extracts.has(chapterId) && !isStale(state, state.chapters.find((c) => c.id === chapterId)!);
+        // 等 AI 的时候作者可能又写了几句，或者换了枝条。读到的照样留着，对不上现在的正文就算旧的
+        const state = await open(id);
+        const now = state.chapters.find((c) => c.id === chapterId);
+        const exact = !now || (state.extracts.has(chapterId) && !isStale(state, now));
         const found = joinExtracts(read.map((r) => r.extract));
         if (exact) writeData(state.book, extractName(hashOf(chapter.text)), found);
         else keep(state, chapter, found);
@@ -504,7 +602,7 @@ export function openLibrary(root: string) {
 
     /** 认出各章里指同一个人、同一条伏笔的不同说法。没有新的说法就不用问 AI */
     async merge(id: string, provider: Provider): Promise<BookView> {
-      const state = await exclusive(async () => load(id));
+      const state = await exclusive(() => open(id));
       const { book, extracts, names } = state;
       if (!needsMerge(state)) return exclusive(() => show(id));
       const { value, replies } = await complete(provider, buildMergeRequest(extracts, names), MergeAnswer);
@@ -524,7 +622,7 @@ export function openLibrary(root: string) {
     /** 记下作者对故事资料的一处修改。不动稿子，也不调用 AI */
     correct: (id: string, next: Change) =>
       exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
         const taken = (name: string, key?: string) => state.story.characters.find((c: Character) => c.key !== key && namesOf(c).includes(name));
         if (next.op === "name" && taken(next.to, next.who)) throw new UsageError(`已经有一个人物叫「${next.to}」了。`);
         const back = state.corrections.some((c) => c.op === "character" && next.op === "character" && c.who === next.who);
@@ -552,15 +650,15 @@ export function openLibrary(root: string) {
     /** 作者说这处修改不影响稿子 */
     dismiss: (id: string, correctionId: string) =>
       exclusive(async () => {
-        const state = load(id);
-        state.corrections = state.corrections.map((c) => (c.id === correctionId ? { ...c, review: "done" } : c));
+        const state = await open(id);
+        state.corrections = state.corrections.map((c) => (c.id === correctionId ? { ...c, review: "done", dismissed: true } : c));
         save(state);
         return show(id);
       }),
 
     /** 查一章，找出要跟着资料改的句子。只列出来，不改稿子 */
     async revise(id: string, chapterId: string, provider: Provider): Promise<BookView> {
-      const before = await exclusive(async () => load(id));
+      const before = await exclusive(() => open(id));
       const chapter = before.chapters.find((c) => c.id === chapterId);
       const asked = before.corrections.filter((c) => remaining(c, before).includes(chapterId));
       if (!chapter || asked.length === 0) return exclusive(() => show(id));
@@ -588,7 +686,8 @@ export function openLibrary(root: string) {
       }
 
       return exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
+        if (state.tree.current !== before.tree.current) return show(id, calls);
         // 等 AI 的时候，作者可能又改了资料或稿子：资料变了的不算数，句子挪了位置的重新找
         const still = asked.filter((a) => state.corrections.some((c) => c.id === a.id && describeChange(c, before.story) === describeChange(a, before.story)));
         const usable = found.filter((e) => still.some((c) => c.id === e.correctionId)).map((e) => ({ ...e, id: randomUUID() }));
@@ -604,7 +703,7 @@ export function openLibrary(root: string) {
     /** 作者对一处改法的决定 */
     settleEdit: (id: string, editId: string, decision: EditAction) =>
       exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
         const edit = state.edits.find((e) => e.id === editId);
         if (!edit) throw new UsageError("这一处已经变了。请看看最新的稿子，再决定要不要改。");
         const what = about(state, edit.correctionId);
@@ -624,7 +723,7 @@ export function openLibrary(root: string) {
     /** 改名的几处一起采用。只换名字，不含别的改动 */
     adoptAll: (id: string, correctionId: string) =>
       exclusive(async () => {
-        const state = load(id);
+        const state = await open(id);
         const correction = state.corrections.find((c) => c.id === correctionId);
         if (correction?.op !== "name") throw new UsageError("只有改名可以一起采用，其他改动要一处一处看。");
         await change(state, `按故事资料改稿子：${about(state, correctionId)}`, () => {
@@ -639,12 +738,12 @@ export function openLibrary(root: string) {
         return show(id);
       }),
 
-    archives: (id: string): Promise<Archive[]> => exclusive(async () => listArchives(locate(id))),
+    archives: (id: string): Promise<Archive[]> => exclusive(async () => listArchives(await locate(id))),
 
     /** 回到以前的某次存档。现在的样子先存档，恢复之后还能再换回来 */
     restore: (id: string, archiveId: string) =>
       exclusive(async () => {
-        const book = locate(id);
+        const book = await locate(id);
         const target = (await listArchives(book)).find((a) => a.id === archiveId);
         if (!target) throw new UsageError("找不到这次存档。");
         const chapters = await chaptersAt(book, archiveId);
@@ -652,12 +751,52 @@ export function openLibrary(root: string) {
         writeChapters(book, chapters);
         const time = new Date(target.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
         await archive(book, `恢复到 ${time} 的存档`);
-        save(load(id));
+        save(load(book));
         return show(id);
       }),
 
-    exportText: (id: string): Promise<string> =>
-      exclusive(async () => readChapters(locate(id)).map(({ title, text }) => `${title}\n\n${text}\n`).join("\n")),
+    /** 从现在的样子开一条枝，然后就在上面写 */
+    fork: (id: string, { branch, title, chapterId }: { branch: string; title: string; chapterId: string }) =>
+      exclusive(async () => {
+        const state = await open(id);
+        stay(state, branch);
+        const name = title.trim().replace(/\s+/g, " ");
+        if (name === "" || name.length > MAX_BRANCH_NAME) throw new UsageError(`给这条枝起个名字，最多 ${MAX_BRANCH_NAME} 个字。`);
+        const { book } = state;
+        const { tree, progress } = await leave(state);
+        const node = randomUUID().slice(0, 8);
+        const at = new Date().toISOString();
+        const baseCommit = await fork(book, refOf(node));
+        writeData(book, `branches/${node}.json`, progress);
+        const grown = { kind: "branch" as const, id: node, parentId: branch, title: name, ref: `node/${node}`, baseCommit, startChapterId: chapterId };
+        writeTree(book, { ...tree, nodes: [...tree.nodes, { ...grown, written: 0, savedAt: at, createdAt: at }] }, { backup: true });
+        await arrive(book, node);
+        return show(id);
+      }),
+
+    /** 换到主稿或另一条枝 */
+    open: (id: string, branch: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        known(state, branch);
+        if (branch !== state.tree.current) await move(state, branch);
+        return show(id);
+      }),
+
+    /** 导出主稿或一条枝，默认是正在写的 */
+    exportText: (id: string, branch?: string): Promise<{ name: string; text: string }> =>
+      exclusive(async () => {
+        const state = await open(id);
+        const { current, nodes } = state.tree;
+        const which = branch ?? current;
+        known(state, which);
+        const chapters = which === current ? state.chapters : await chaptersAt(state.book, refOf(which));
+        const title = nodes.find((b) => b.id === which)?.title;
+        return {
+          name: `${id}${title ? `（${folderName(title)}）` : ""}.txt`,
+          text: chapters.map(({ title, text }) => `${title}\n\n${text}\n`).join("\n"),
+        };
+      }),
   };
 }
 export type Library = ReturnType<typeof openLibrary>;

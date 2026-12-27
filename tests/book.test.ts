@@ -106,7 +106,7 @@ describe("存稿子", () => {
 
   test("导出的 txt 能原样再打开", async () => {
     const { id } = await library.create("书", chapters);
-    expect(openManuscript("书.txt", new TextEncoder().encode(await library.exportText(id)))).toEqual(chapters);
+    expect(openManuscript("书.txt", (await library.exportText(id)).text)).toEqual(chapters);
   });
 });
 

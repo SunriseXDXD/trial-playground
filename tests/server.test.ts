@@ -7,6 +7,7 @@ import { mockProvider } from "../src/ai/mock.ts";
 import { chooseService } from "../src/ai/services.ts";
 import { openManuscript } from "../src/manuscript.ts";
 import { buildServer as build } from "../src/server/server.ts";
+import { fingerprint } from "../src/text.ts";
 
 // 书存在临时文件夹里，不碰作者自己的
 let books: string;
@@ -189,6 +190,18 @@ describe("书和故事资料", () => {
     expect((await get(buildServer(), "/api/books/..%2F..")).statusCode).toBe(400);
   });
 
+  test.each([
+    ["章名里有换行", "save", { branch: "main", chapters: [{ id: "c1", title: "一\n二", text: "", was: "" }] }],
+    ["不认识的动作", "arrange", { branch: "main", action: "burn", chapterId: "c1" }],
+    ["分章的位置不是整数", "arrange", { branch: "main", action: "split", chapterId: "c1", at: 1.5 }],
+    ["枝条没有名字", "branches", { branch: "main", title: " ", chapterId: "c1" }],
+    ["没有这条枝", "branches/open", { branch: "../main" }],
+  ])("%s：拒绝", async (_, action, body) => {
+    const server = buildServer();
+    await open(server);
+    expect((await post(server, `${path}/${action}`, body)).statusCode).toBe(400);
+  });
+
   test("别的网页读不到书架，也改不了", async () => {
     const server = buildServer();
     await open(server);
@@ -197,13 +210,26 @@ describe("书和故事资料", () => {
     expect((await post(server, `${path}/corrections`, {}, { origin: "https://evil.example.com" })).statusCode).toBe(403);
   });
 
-  test("没有网络和密钥时，改资料、存档、导出都照常", async () => {
+  test("没有网络和密钥时，写作、开枝、切换、改资料、存档、导出都照常", async () => {
     const server = buildServer({
       choose: () => {
         throw new AiError("连不上");
       },
     });
     await open(server);
+    const [c1] = chapters;
+    const writing = { branch: "main", chapters: [{ ...c1, text: "重写。", was: fingerprint(c1!) }], archive: "manual" };
+    expect((await post(server, `${path}/save`, writing)).json().chapters[0].text).toBe("重写。");
+    const forked = (await post(server, `${path}/branches`, { branch: "main", title: "试试", chapterId: "c1" })).json();
+    expect(forked.branches).toMatchObject([{ id: forked.branch, title: "试试" }]);
+    const { chapters: more } = (await post(server, `${path}/arrange`, { branch: forked.branch, action: "add", after: "c3" })).json();
+    expect(more).toHaveLength(4);
+    const back = await post(server, `${path}/branches/open`, { branch: "main" });
+    expect(back.json()).toMatchObject({ branch: "main", chapters: [{ text: "重写。" }, {}, {}] });
+    const file = await get(server, `${path}/export?branch=${forked.branch}`);
+    expect(file.headers["content-disposition"]).toContain(encodeURIComponent("潮汐钟（试试）.txt"));
+    expect(file.body).toContain("第四章");
+
     const added = await post(server, `${path}/corrections`, { op: "character", who: "母亲", to: "added" });
     expect(added.json().story.characters).toMatchObject([{ name: "母亲", mine: true }]);
     expect((await get(server, `${path}/export`)).statusCode).toBe(200);

@@ -38,6 +38,8 @@ export const Correction = Change.and(
     review: Review,
     /** 已经查过的章节 */
     checked: z.array(z.string()),
+    /** 作者说过稿子不用跟着改。哪条枝上都算 */
+    dismissed: z.boolean().optional(),
     /** 只有改名用：中间用过的名字 */
     former: z.array(z.string()).optional(),
   }),
@@ -238,7 +240,7 @@ export function composeStory(chapters: Chapter[], extracts: Map<string, Extract>
 }
 
 /** 内容变了，稿子才可能对不上。只换说法、删掉一条、标记伏笔交代了没有，都不影响稿子。改名由程序找，不用问 AI */
-function reviewOf(change: Change): Correction["review"] {
+export function reviewOf(change: Change): Correction["review"] {
   if (change.op === "fact") return change.to && change.to.value !== change.was?.value ? "pending" : "none";
   if (change.op === "plot") return "pending";
   if (change.op === "thread") return change.was && change.to && change.was.desc !== change.to.desc ? "pending" : "none";

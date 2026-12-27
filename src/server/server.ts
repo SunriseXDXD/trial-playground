@@ -23,7 +23,16 @@ const ServiceChoice = z.object({
   baseURL: z.string().trim().min(1).optional(),
 });
 // 编号会用作文件名，标题占一行，所以都限定写法
-const Chapters = z.array(z.object({ id: z.string().regex(/^c\d+$/), title: z.string().regex(/^.*$/), text: z.string() })).min(1);
+const ChapterBody = z.object({ id: z.string().regex(/^c\d+$/), title: z.string().regex(/^.*$/), text: z.string() });
+const Chapters = z.array(ChapterBody).min(1);
+const OnBranch = z.object({ branch: z.string() });
+const Save = OnBranch.extend({ chapters: z.array(ChapterBody.extend({ was: z.string() })), archive: z.enum(["auto", "manual"]).optional() });
+const Arrange = z.discriminatedUnion("action", [
+  OnBranch.extend({ action: z.literal("add"), after: z.string() }),
+  OnBranch.extend({ action: z.enum(["up", "down", "join", "remove"]), chapterId: z.string() }),
+  OnBranch.extend({ action: z.literal("split"), chapterId: z.string(), at: z.number().int() }),
+]);
+const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string() });
 const WithAi = z.object({
   service: ServiceChoice,
   /** 作者同意把稿子发到哪里。和实际要发的地方不一样，就不发送 */
@@ -117,6 +126,14 @@ export function buildServer({
   });
   server.get<Book>("/api/books/:id", async ({ params }) => library.view(params.id));
 
+  server.post<Book>("/api/books/:id/save", async ({ params, body }) => library.write(params.id, Save.parse(body)));
+  server.post<Book>("/api/books/:id/arrange", async ({ params, body }) => {
+    const { branch, ...how } = Arrange.parse(body);
+    return library.arrange(params.id, branch, how);
+  });
+  server.post<Book>("/api/books/:id/branches", async ({ params, body }) => library.fork(params.id, Fork.parse(body)));
+  server.post<Book>("/api/books/:id/branches/open", async ({ params, body }) => library.open(params.id, OnBranch.parse(body).branch));
+
   // 这三个会调用 AI
   server.post<Book>("/api/books/:id/read", async ({ params, body }) => {
     const { chapterId, ...ai } = WithChapter.parse(body);
@@ -144,10 +161,9 @@ export function buildServer({
   server.post<Book>("/api/books/:id/restore", async ({ params, body }) =>
     library.restore(params.id, z.object({ archiveId: z.string() }).parse(body).archiveId),
   );
-  server.get<Book>("/api/books/:id/export", async ({ params }, reply) => {
-    const text = await library.exportText(params.id);
-    const name = encodeURIComponent(`${params.id}.txt`);
-    return reply.type("text/plain; charset=utf-8").header("content-disposition", `attachment; filename*=UTF-8''${name}`).send(text);
+  server.get<Book>("/api/books/:id/export", async ({ params, query }, reply) => {
+    const { name, text } = await library.exportText(params.id, OnBranch.partial().parse(query).branch);
+    return reply.type("text/plain; charset=utf-8").header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(text);
   });
 
   server.register(fastifyStatic, { root: PAGE });

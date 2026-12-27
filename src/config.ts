@@ -20,6 +20,9 @@ export const REPEAT_SIMILARITY = 0.6;
 /** 问题里出现这些词，说明它在指导写作，不是在问作者 */
 export const ADVICE_WORDS = ["应该", "建议", "不如", "可以让"];
 
+/** 两段有多少相同的地方，才算是同一段改写的（0 到 1）。用来数一条枝新写了多少字 */
+export const SAME_PARAGRAPH = 0.3;
+export const MAX_BRANCH_NAME = 40;
 export const ARCHIVE_EVERY = 10 * 60_000; // 连续写作多久自动存档一次，毫秒
 
 /** 用 Claude 时的默认模型。其他服务商的默认模型在 ai/services.ts */

@@ -49,16 +49,17 @@ export function readChapters(book: string): Chapter[] {
   return order.map((id) => parseChapter(id, fs.readFileSync(join(dir, chapterFile(id)), "utf8")));
 }
 
-/** 写正文。只写有变化的章节 */
-export function writeChapters(book: string, chapters: Chapter[]): void {
+/** 写正文。只写有变化的章节。before 是现在硬盘上的，已经读过就传进来，不用再读一遍 */
+export function writeChapters(book: string, chapters: Chapter[], before = isBook(book) ? readChapters(book) : []): void {
   const dir = manuscript(book);
-  const old = new Map(isBook(book) ? readChapters(book).map((c) => [c.id, c]) : []);
+  const old = new Map(before.map((c) => [c.id, c]));
   for (const { id, title, text } of chapters) {
-    const before = old.get(id);
-    if (before?.title !== title || before.text !== text) writeFile(join(dir, chapterFile(id)), `# ${title}\n${text}\n`);
+    const was = old.get(id);
+    if (was?.title !== title || was.text !== text) writeFile(join(dir, chapterFile(id)), `# ${title}\n${text}\n`);
     old.delete(id);
   }
-  writeFile(join(dir, "order.json"), JSON.stringify(chapters.map((c) => c.id)));
+  const order = (all: Chapter[]) => JSON.stringify(all.map((c) => c.id));
+  if (before.length === 0 || order(before) !== order(chapters)) writeFile(join(dir, "order.json"), order(chapters));
   for (const id of old.keys()) fs.rmSync(join(dir, chapterFile(id)));
 }
 
@@ -108,6 +109,27 @@ async function snapshot(book: string, ref = "HEAD"): Promise<Map<string, string>
   return saved;
 }
 
+/** 从现在的存档分出一条新线，返回分出来的那次存档 */
+export async function fork(book: string, ref: string): Promise<string> {
+  const at = { fs, dir: manuscript(book) };
+  const oid = await git.resolveRef({ ...at, ref: "HEAD" });
+  await git.writeRef({ ...at, ref, value: oid });
+  return oid;
+}
+
+/** 换到另一条线：文件变成它最后一次存档的样子。中途断了再做一遍，结果一样。之前要先存档 */
+export async function checkout(book: string, ref: string): Promise<void> {
+  const at = { fs, dir: manuscript(book) };
+  const files = await snapshot(book, ref);
+  for (const [path, oid] of files) {
+    const file = join(at.dir, path);
+    if (fs.existsSync(file) && blobId(fs.readFileSync(file)) === oid) continue;
+    writeFile(file, new TextDecoder("utf-8", { ignoreBOM: true }).decode((await git.readBlob({ ...at, oid })).blob));
+  }
+  for (const name of fs.readdirSync(join(at.dir, "chapters"))) if (!files.has(`chapters/${name}`)) fs.rmSync(join(at.dir, "chapters", name));
+  await git.writeRef({ ...at, ref: "HEAD", value: ref, symbolic: true, force: true });
+}
+
 /** 稿子的文件最后是什么时候写的 */
 export function savedAt(book: string): string {
   const dir = manuscript(book);
@@ -145,6 +167,9 @@ export function readData<T>(book: string, name: string, schema: z.ZodType<T>, in
     throw new UsageError(`这个文件读不出来：${path}。以前的备份在同一个位置的 backup 文件夹里。`, { cause });
   }
 }
+
+/** 去掉一份用完的资料 */
+export const dropData = (book: string, name: string) => fs.rmSync(join(book, "data", name), { force: true });
 
 /** 写一份资料。backup：先把旧的留一份，最多留 20 份 */
 export function writeData(book: string, name: string, value: unknown, { backup = false } = {}): void {
