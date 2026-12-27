@@ -106,7 +106,7 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
           存档
         </button>
         <button type="button" className="quiet" onClick={on.onExport}>
-          导出 txt
+          导出
         </button>
         <button type="button" className="quiet" onClick={on.onTheme}>
           {theme === "night" ? "日间" : "夜间"}

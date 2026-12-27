@@ -109,7 +109,7 @@ export function Tree({ branch, branches, questions, chapters, onOpen, onQuestion
       <div className="limb-tools">
         {tools}
         <button type="button" className="quiet" aria-label={`导出${title}`} onClick={() => onExport(id)}>
-          导出 txt
+          导出
         </button>
       </div>
     </div>

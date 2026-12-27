@@ -62,4 +62,5 @@ export const settleEdit = (id: string, editId: string, decision: EditAction) => 
 export const adoptAll = (id: string, correctionId: string) => on(id, "/edits/all", { correctionId });
 export const restoreArchive = (id: string, archiveId: string) => on(id, "/restore", { archiveId });
 export const listArchives = (id: string) => call<{ archives: Archive[] }>(pathOf(id, "/archives"));
-export const exportUrl = (id: string, branch: string) => `/api${pathOf(id, `/export?branch=${encodeURIComponent(branch)}`)}`;
+export const exportUrl = (id: string, branch: string, format: "txt" | "docx") =>
+  `/api${pathOf(id, `/export?branch=${encodeURIComponent(branch)}&format=${format}`)}`;

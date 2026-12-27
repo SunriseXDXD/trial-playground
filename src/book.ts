@@ -76,6 +76,7 @@ import {
   Tree,
   type Why,
 } from "./tree.ts";
+import { writeDocx } from "./word.ts";
 
 /** 页面看到的一本书 */
 export type BookView = {
@@ -575,6 +576,20 @@ export function openLibrary(root: string) {
   function needPushRoom({ pushes }: Question): void {
     if (pushes.length >= MAX_PUSHES) throw new NotYetError(`同一个问题最多推 ${MAX_PUSHES} 次。可以开枝去写了。`);
   }
+
+  /** 主稿或一条枝现在的样子，和导出时用的文件名 */
+  const versionOf = (id: string, branch?: string): Promise<{ name: string; chapters: Chapter[] }> =>
+    exclusive(async () => {
+      const state = await open(id);
+      const { current } = state.tree;
+      const which = branch ?? current;
+      known(state, which);
+      const title = branchesOf(state.tree).find((b) => b.id === which)?.title;
+      return {
+        name: `${id}${title ? `（${folderName(title)}）` : ""}`,
+        chapters: which === current ? state.chapters : await chaptersAt(state.book, refOf(which)),
+      };
+    });
 
   const about = (state: State, correctionId: string) => {
     const correction = state.corrections.find((c) => c.id === correctionId);
@@ -1112,19 +1127,14 @@ export function openLibrary(root: string) {
       }),
 
     /** 导出主稿或一条枝，默认是正在写的 */
-    exportText: (id: string, branch?: string): Promise<{ name: string; text: string }> =>
-      exclusive(async () => {
-        const state = await open(id);
-        const { current } = state.tree;
-        const which = branch ?? current;
-        known(state, which);
-        const chapters = which === current ? state.chapters : await chaptersAt(state.book, refOf(which));
-        const title = branchesOf(state.tree).find((b) => b.id === which)?.title;
-        return {
-          name: `${id}${title ? `（${folderName(title)}）` : ""}.txt`,
-          text: chapters.map(({ title, text }) => `${title}\n\n${text}\n`).join("\n"),
-        };
-      }),
+    async exportText(id: string, branch?: string): Promise<{ name: string; text: string }> {
+      const { name, chapters } = await versionOf(id, branch);
+      return { name: `${name}.txt`, text: chapters.map(({ title, text }) => `${title}\n\n${text}\n`).join("\n") };
+    },
+    async exportWord(id: string, branch?: string): Promise<{ name: string; file: Uint8Array }> {
+      const { name, chapters } = await versionOf(id, branch);
+      return { name: `${name}.docx`, file: writeDocx(chapters) };
+    },
   };
 }
 export type Library = ReturnType<typeof openLibrary>;

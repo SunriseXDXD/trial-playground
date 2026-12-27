@@ -4,6 +4,7 @@ import { describe, expect, test } from "vitest";
 import { mockProvider } from "../src/ai/mock.ts";
 import { openLibrary } from "../src/book.ts";
 import { MAIN } from "../src/config.ts";
+import { openFile } from "../src/manuscript.ts";
 import { fingerprint } from "../src/text.ts";
 import { pathTo } from "../web/passages.ts";
 import { chapters, useShelf } from "./helpers.ts";
@@ -210,6 +211,9 @@ describe("枝条的字数、导出和更新", () => {
     expect(await shelf.library.exportText(id, branch)).toEqual({ name: "书（他没有_回头）.txt", text: expect.stringContaining("枝条一") });
     await shelf.library.open(id, MAIN);
     expect((await shelf.library.exportText(id, branch)).text).toContain("枝条一");
+    const word = await shelf.library.exportWord(id, branch);
+    expect(word.name).toBe("书（他没有_回头）.docx");
+    expect((await openFile(word.name, word.file)).map((c) => c.text)).toEqual(["枝条一", chapters[1]!.text, chapters[2]!.text]);
   });
 
   test("用文件更新的是主稿，枝条不动", async () => {

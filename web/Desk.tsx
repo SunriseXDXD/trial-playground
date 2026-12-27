@@ -10,7 +10,7 @@ import type { PushKind, Question } from "../src/tree.ts";
 import * as api from "./api.ts";
 import { Aim, Fork, Full, growth, Path, Tree } from "./Branches.tsx";
 import { Converge } from "./Converge.tsx";
-import { Archives, Consent, type Destination, FirstRead, timeOf } from "./dialogs.tsx";
+import { Archives, Consent, type Destination, Export, FirstRead, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
 import { type Drafts, Guide, OWN, type Status } from "./Guide.tsx";
 import { Manuscript } from "./Manuscript.tsx";
@@ -101,6 +101,8 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const [focus, setFocus] = useState<Focus | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [archives, setArchives] = useState<Archive[] | null>(null);
+  /** 正在导出主稿还是哪条枝 */
+  const [exporting, setExporting] = useState<string | null>(null);
   const [page, setPage] = useState<"text" | "tree" | "converge">("text");
   /** 收拢页比较长在哪里的枝条，先看哪一条 */
   const [converging, setConverging] = useState<{ parentId: string; first: string | null } | null>(null);
@@ -406,8 +408,8 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
     setAim({ id: questionId, at: Date.now() });
   };
   const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
-  const exportText = (branch: string) =>
-    saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch), download: "" }).click(), tell);
+  const download = (branch: string, format: "docx" | "txt") =>
+    saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch, format), download: "" }).click(), tell);
 
   const picker = <ServicePicker services={services} choice={choice} disabled={busy} onChoose={setChoice} />;
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
@@ -440,7 +442,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
           onOpen={openBranch}
           onQuestion={seeQuestion}
           onConverge={converge}
-          onExport={exportText}
+          onExport={setExporting}
           onPark={(branch, why) => act(() => api.parkBranch(id, branch, why))}
           onUnpark={(branch) => act(() => api.unparkBranch(id, branch))}
         />
@@ -490,7 +492,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
               .then(() => api.listArchives(id))
               .then(({ archives }) => setArchives(archives), tell)
           }
-          onExport={() => exportText(view.branch)}
+          onExport={() => setExporting(view.branch)}
         />
       )}
 
@@ -651,6 +653,16 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
             onClose={() => setForking(null)}
           />
         ))}
+      {exporting && (
+        <Export
+          name={nameOf(exporting)}
+          onDone={(format) => {
+            setExporting(null);
+            download(exporting, format);
+          }}
+          onClose={() => setExporting(null)}
+        />
+      )}
       {archives && (
         <Archives
           archives={archives}

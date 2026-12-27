@@ -214,6 +214,28 @@ export const timeOf = (iso: string) => {
   return today ? time : `${date.toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} ${time}`;
 };
 
+type ExportProps = { name: string; onDone: (format: "docx" | "txt") => void; onClose: () => void };
+
+/** 导出主稿或一条枝 */
+export function Export({ name, onDone, onClose }: ExportProps) {
+  return (
+    <Dialog title={`导出${name}`} onClose={onClose}>
+      <p>只有章名和正文，没有问题、提示和故事资料。</p>
+      <div className="actions">
+        <button type="button" className="button primary" onClick={() => onDone("docx")}>
+          导出 Word
+        </button>
+        <button type="button" className="button" onClick={() => onDone("txt")}>
+          导出 txt
+        </button>
+        <button type="button" className="button" onClick={onClose}>
+          取消
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 type ArchivesProps = { archives: Archive[]; folder: string; busy: boolean; onRestore: (id: string) => void; onClose: () => void };
 
 export function Archives({ archives, folder, busy, onRestore, onClose }: ArchivesProps) {

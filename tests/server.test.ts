@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AiError } from "../src/ai/complete.ts";
 import { mockProvider } from "../src/ai/mock.ts";
 import { chooseService } from "../src/ai/services.ts";
-import { openManuscript } from "../src/manuscript.ts";
+import { openFile, openManuscript } from "../src/manuscript.ts";
 import { buildServer as build } from "../src/server/server.ts";
 import { fingerprint } from "../src/text.ts";
 
@@ -243,6 +243,10 @@ describe("书和故事资料", () => {
     const file = await get(server, `${path}/export`);
     expect(file.headers["content-disposition"]).toContain(encodeURIComponent("潮汐钟.txt"));
     expect(file.body).toContain("右撇子");
+    const word = await get(server, `${path}/export?format=docx`);
+    expect(word.headers["content-disposition"]).toContain(encodeURIComponent("潮汐钟.docx"));
+    expect(word.headers["content-type"]).toContain("wordprocessingml");
+    expect((await openFile("潮汐钟.docx", new Uint8Array(word.rawPayload)))[0]!.text).toContain("右撇子");
 
     const { archives } = (await get(server, `${path}/archives`)).json();
     const restored = await post(server, `${path}/restore`, { archiveId: archives.at(-1).id });

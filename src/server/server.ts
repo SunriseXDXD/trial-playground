@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply } from "fastify";
 import { z } from "zod";
 import { AiError, type Provider } from "../ai/complete.ts";
 import { chooseService, listServices, type Purpose, type ServiceOptions } from "../ai/services.ts";
@@ -60,6 +60,13 @@ const SettleEdit = z.object({ editId: z.string() }).and(
     z.object({ action: z.literal("undo") }),
   ]),
 );
+
+const Export = OnBranch.partial().extend({ format: z.enum(["txt", "docx"]).default("txt") });
+const WORD_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** 让浏览器存成一个文件 */
+const download = (reply: FastifyReply, name: string, type: string, content: string | Buffer) =>
+  reply.type(type).header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(content);
 
 type Choose = (options: ServiceOptions, purpose: Purpose) => { provider: Provider; model: string };
 type Settings = { env?: NodeJS.ProcessEnv; choose?: Choose; books?: string };
@@ -192,8 +199,13 @@ export function buildServer({
     library.restore(params.id, z.object({ archiveId: z.string() }).parse(body).archiveId),
   );
   server.get<Book>("/api/books/:id/export", async ({ params, query }, reply) => {
-    const { name, text } = await library.exportText(params.id, OnBranch.partial().parse(query).branch);
-    return reply.type("text/plain; charset=utf-8").header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(text);
+    const { branch, format } = Export.parse(query);
+    if (format === "docx") {
+      const { name, file } = await library.exportWord(params.id, branch);
+      return download(reply, name, WORD_TYPE, Buffer.from(file));
+    }
+    const { name, text } = await library.exportText(params.id, branch);
+    return download(reply, name, "text/plain; charset=utf-8", text);
   });
 
   server.register(fastifyStatic, { root: PAGE });
