@@ -113,6 +113,8 @@ AI 有时会编造原文里没有的情节。这个工具要求每个问题都�
 
 一次最长约 4000 字，够写一章。没用上的草稿也都留着。
 
+它平时跟着你前文的写法写。想把文风说得更明白，就在「设置」的“写作风格”里写下来，比如“多用短句，少用比喻”。这段话会加进它的系统提示词，每次写都照着来。
+
 ### 8. 写下的字不会丢
 
 - **随写随存。** 动笔后 1.5 秒内就存到硬盘。写到一半强行结束程序，重新打开，最多少掉最后 2 秒写的字。
@@ -299,7 +301,7 @@ npm run probe:accept            # 用真实模型把测试稿连跑 5 次，会�
 npm run probe:accept -- --mock  # 只检查验收程序本身，不联网
 ```
 
-- 想让问题问得更好，改 `prompts/找问题.txt` 就行，不用碰代码。改完用 `npm run probe:accept` 检查。推一把的提示词是 `推一把.txt`，整理资料的提示词是 `读一章.txt` 和 `归并.txt`，改原句的是 `改原句.txt` 和 `系统-改原句.txt`，影响检查的是 `影响检查.txt`。让 AI 写用两组：提问的是 `问清楚.txt`，动笔的是 `写草稿.txt`，各有一份以 `系统-` 开头的。
+- 想让问题问得更好，改 `prompts/找问题.txt` 就行，不用碰代码。改完用 `npm run probe:accept` 检查。推一把的提示词是 `推一把.txt`，整理资料的提示词是 `读一章.txt` 和 `归并.txt`，改原句的是 `改原句.txt` 和 `系统-改原句.txt`，影响检查的是 `影响检查.txt`。让 AI 写用两组：提问的是 `问清楚.txt`，动笔的是 `写草稿.txt`，各有一份以 `系统-` 开头的。作者自己填的写作风格，套在 `系统-写作风格.txt` 里发出去。
 - 一本书怎么存在 `src/store.ts`，枝条、问题和答案怎么记在 `src/tree.ts`，提示怎么筛选在 `src/push.ts`，故事资料怎么由各章拼起来在 `src/story.ts`，改法怎么核对在 `src/revise.ts`，让 AI 写之前怎么算问清楚了在 `src/commission.ts`，采用时三个版本怎么比较在 `src/adopt.ts`，影响检查查哪几章在 `src/impact.ts`，设置和密钥在 `src/settings.ts`，使用记录在 `src/log.ts`，导出 Word 在 `src/word.ts`，把它们串起来的是 `src/book.ts`。
 - 页面在 `web/`，只给它用的本机服务在 `src/server/`。正文编辑区是 `web/Manuscript.tsx`，自动保存是 `web/saver.ts`，收拢页是 `web/Converge.tsx`，试读是 `web/Reading.tsx`，让 AI 写是 `web/Writer.tsx`，设置页是 `web/Settings.tsx`。玻璃效果都在 `web/glass.tsx`，颜色和字体在 `web/style.css` 开头。
 - 要增加一家服务商，在 `src/ai/services.ts` 的 `PRESETS` 里加一项。
