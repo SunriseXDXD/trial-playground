@@ -370,7 +370,11 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   /** 换枝条。还停在同一章；AI 正在查的是原来那条枝，不再往下查 */
   const goTo = async (work: () => Promise<BookView>) => {
     stopped.current = true;
-    if (await act(work)) setPage("text");
+    if (!(await act(work))) return;
+    setPage("text");
+    // 「找到 3 个问题」说的是刚才那条枝
+    setGuideStatus((status) => (status.kind === "finding" ? status : IDLE));
+    setDroppedNote("");
   };
   const nameOf = (branch: string) => {
     const title = latest.current.branches.find((b) => b.id === branch)?.title;

@@ -696,6 +696,9 @@ textarea {
 .path li:first-child {
   flex: none;
 }
+.path li:not(:first-child, :last-child) {
+  flex-shrink: 1e6; /* 地方不够时，先缩短上一级和问题，最后才缩短正在写的这一条 */
+}
 .path li + li::before {
   content: "";
   flex: none;
