@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { PUSH_NAMES } from "../config.ts";
 import type { Extract } from "../extract.ts";
-import { fitChapters } from "../manuscript.ts";
-import { GapQuestions, MergeAnswer, ReadChapter, ReviseAnswer } from "../schema.ts";
+import { fitChapters, type Known } from "../manuscript.ts";
+import { GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
 import type { Names } from "../story.ts";
 import type { Chapter } from "../text.ts";
+import type { PushKind, Question } from "../tree.ts";
 import type { AiRequest } from "./complete.ts";
 
 // 提示词放在单独的文本文件里，调整时不用碰代码
@@ -19,18 +21,19 @@ function fill(template: string, values: Record<string, string>): string {
 }
 
 const attribute = (text: string) => text.replaceAll('"', "'");
+const list = (lines: string[], none: string) => (lines.length > 0 ? lines.map((line) => `- ${line}`).join("\n") : none);
 const wrap = (c: Chapter) => `<chapter id="${c.id}" title="${attribute(c.title)}">\n${c.text}\n</chapter>`;
 
-/** 最后一章是当前章 */
-export function buildGapRequest(chapters: Chapter[], asked: string[] = []): AiRequest & { skipped: Chapter[] } {
-  const { sent, skipped } = fitChapters(chapters);
+/** 最后一章是当前章。known 用来决定哪几章不用发全文，story 是写成文字的故事资料 */
+export function buildGapRequest(chapters: Chapter[], asked: string[] = [], known?: Known, story = ""): AiRequest & { skipped: Chapter[] } {
+  const { sent, skipped } = fitChapters(chapters, known);
 
   return {
     task: "gaps",
     system: load("系统"),
     user: fill(load("找问题"), {
-      askedQuestions: asked.length > 0 ? asked.map((q) => `- ${q}`).join("\n") : "（还没有）",
-      composedStory: "", // 故事资料从 M2 开始才有
+      askedQuestions: list(asked, "（还没有）"),
+      composedStory: story,
       currentChapterText: wrap(sent.at(-1)!),
       relatedChaptersText: sent.slice(0, -1).map(wrap).join("\n"),
     }),
@@ -68,9 +71,26 @@ export function buildMergeRequest(extracts: Map<string, Extract>, names: Names |
   return {
     task: "merge",
     system: load("系统"),
-    user: fill(load("归并"), { items: items.join("\n"), known: known.length > 0 ? known.map((n) => `- ${n}`).join("\n") : "（还没有）" }),
+    user: fill(load("归并"), { items: items.join("\n"), known: list(known, "（还没有）") }),
     schema: MergeAnswer,
     example: { characters: [{ name: "名字", refs: ["c1#c0", "c2#c1"] }], threads: [{ desc: "……", refs: ["c1#t0"] }] },
+  };
+}
+
+/** 顺着作者的答案推一把。没有答案就不该走到这里 */
+export function buildPushRequest({ question, answer, quotes, pushes }: Pick<Question, "question" | "answer" | "quotes" | "pushes">, kind: PushKind): AiRequest {
+  return {
+    task: "push",
+    system: load("系统"),
+    user: fill(load("推一把"), {
+      kindName: PUSH_NAMES[kind],
+      previousPushes: list(pushes.map((p) => p.text), "（还没有）"),
+      question,
+      answer: answer!,
+      quotes: list(quotes.map((q) => q.text), "（没有）"),
+    }),
+    schema: PushText,
+    example: { text: "只有一句的提示" },
   };
 }
 

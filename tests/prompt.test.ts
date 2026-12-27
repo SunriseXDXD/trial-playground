@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildGapRequest } from "../src/ai/prompts.ts";
+import { buildGapRequest, buildPushRequest } from "../src/ai/prompts.ts";
 import type { Chapter } from "../src/text.ts";
 
 const chapter = (n: number, text: string): Chapter => ({ id: `c${n}`, title: `第${n}章`, text });
@@ -13,10 +13,11 @@ describe("找问题的提示词", () => {
     expect(related).not.toContain("正文丙");
   });
 
-  test("占位符全部填上，故事资料留空", () => {
+  test("占位符全部填上，没有故事资料时留空", () => {
     const { user } = buildGapRequest([chapter(1, "正文")]);
     expect(user).not.toContain("{{");
     expect(user).toContain("<story></story>");
+    expect(buildGapRequest([chapter(1, "正文")], [], undefined, "人物：阿照").user).toContain("<story>人物：阿照</story>");
   });
 
   test("稿子里出现 $& 或 {{…}} 时原样保留", () => {
@@ -38,5 +39,23 @@ describe("找问题的提示词", () => {
 
   test("当前章自己就超过 3 万字时报错，不偷偷截断", () => {
     expect(() => buildGapRequest([chapter(1, "字".repeat(30_001))])).toThrow(/30001 字/);
+  });
+});
+
+describe("推一把的提示词", () => {
+  const question = {
+    question: "她是忘了，还是不敢看？",
+    answer: "她怕弟弟先看到。",
+    quotes: [{ chapterId: "c1", text: "林岚把那封信塞进钢琴", start: 0, end: 10 }],
+    pushes: [{ kind: "ask" as const, text: "弟弟要是问起呢？", at: "" }],
+  };
+  test("写明推的方式、作者的答案、原文和给过的提示", () => {
+    const { task, user } = buildPushRequest(question, "limit");
+    expect(task).toBe("push");
+    for (const part of ["「加限制」", question.question, question.answer, "林岚把那封信塞进钢琴", "弟弟要是问起呢？"]) expect(user).toContain(part);
+    expect(user).not.toContain("{{");
+  });
+  test("作者自己的问题没有出处，也没给过提示", () => {
+    expect(buildPushRequest({ ...question, quotes: [], pushes: [] }, "whatif").user).toMatch(/（还没有）[\s\S]*（没有）/);
   });
 });

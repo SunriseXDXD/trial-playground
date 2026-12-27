@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_CANDIDATES, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
+import { MAX_CANDIDATES, MAX_PUSH_CHARS, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
 
 export const GapType = z.enum([
   "dropped", // 提过之后没再提
@@ -72,6 +72,9 @@ export const MergeAnswer = z.object({
   threads: z.array(z.object({ desc: z.string(), refs: z.array(z.string()) })),
 });
 export type MergeAnswer = z.infer<typeof MergeAnswer>;
+
+/** 推一把：发给 AI 的格式要求。收到时怎么核对，见 push.ts */
+export const PushText = z.object({ text: z.string().max(MAX_PUSH_CHARS) });
 
 /** 按作者改过的资料改原句。revised 为空：换几个字解决不了，留给作者自己写 */
 export const ReviseAnswer = z.object({

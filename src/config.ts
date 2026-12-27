@@ -14,6 +14,17 @@ export const MAX_SENTENCE_CHARS = 200; // AI 一次最多动多长的一句
 export const SPARE_CHARS = 8;
 export const MAX_FACT_CHARS = 200; // 一条资料最多写多少字
 
+export const MAX_RELATED = 2; // 找问题时，除了当前章，再发几章看过资料的全文
+export const MAX_OWN_QUESTION = 200; // 作者自己的问题最多多少字
+export const MIN_ANSWER_CHARS = 5; // 作者的答案至少写几个字，标点不算
+export const MAX_ANSWER_CHARS = 500;
+/** 三种推法 */
+export const PUSH_NAMES = { ask: "追问", limit: "加限制", whatif: "换条件" } as const;
+export const MAX_PUSHES = 3; // 同一个问题最多推几次
+export const MAX_PUSH_CHARS = 40;
+export const ALIVE_CHARS = 300; // 枝条新写多少字，就从种子变成活枝
+export const MAX_SEEDS = 3; // 同时最多几颗种子
+
 /** 两个问题的相似度达到多少算重复（0 到 1） */
 export const REPEAT_SIMILARITY = 0.6;
 

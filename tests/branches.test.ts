@@ -22,7 +22,10 @@ describe("开枝和切换", () => {
     expect(view.branch).not.toBe(MAIN);
     expect(view.chapters[2]!.text).toBe("刚写的，还没存档。");
     expect(view.branches).toEqual([
-      { id: view.branch, parentId: MAIN, title: "他没有回头", startChapterId: "c3", written: 0, savedAt: expect.any(String) },
+      {
+        ...{ id: view.branch, parentId: MAIN, title: "他没有回头", startChapterId: "c3", written: 0, savedAt: expect.any(String) },
+        ...{ status: "seed", answer: null, hint: null, reason: null },
+      },
     ]);
   });
 

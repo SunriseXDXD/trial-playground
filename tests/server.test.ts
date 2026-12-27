@@ -20,12 +20,16 @@ const buildServer = (settings: Omit<Settings, "books"> = { choose: mock }) => bu
 
 const fixture = new URL("../fixtures/潮汐钟.txt", import.meta.url);
 const chapters = openManuscript("潮汐钟.txt", readFileSync(fixture));
-const demo = { chapters, asked: [], service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
+const demo = { branch: "main", chapterId: "c3", service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
 const real = { ...demo, agreedTo: "某家（api.example.com）" };
 
 const get = (server: ReturnType<typeof build>, url: string) => server.inject({ url, headers: { host: "127.0.0.1:5210" } });
 const post = (server: ReturnType<typeof build>, url: string, payload: object, headers = {}) =>
   server.inject({ method: "POST", url, payload, headers: { host: "127.0.0.1:5210", ...headers } });
+
+const bookPath = `/api/books/${encodeURIComponent("潮汐钟")}`;
+const QUESTIONS = `${bookPath}/questions`;
+const openBook = (server: ReturnType<typeof build>) => post(server, "/api/books", { name: "潮汐钟", chapters });
 
 /** 假装选中了一家真的服务商，记下有没有真的发送 */
 function spying(send = mockProvider().send) {
@@ -42,32 +46,29 @@ function spying(send = mockProvider().send) {
 
 describe("本机服务", () => {
   test("找三个问题：返回核对过出处的问题，附上在原文里的位置", async () => {
-    const response = await post(buildServer(), "/api/questions", demo);
+    const server = buildServer();
+    await openBook(server);
+    const response = await post(server, QUESTIONS, demo);
     expect(response.statusCode).toBe(200);
-    const { questions, droppedNote, calls } = response.json();
-    expect(questions).toHaveLength(3);
-    for (const { quotes } of questions)
+    const { view, droppedNote } = response.json();
+    expect(view.questions).toHaveLength(3);
+    for (const { quotes } of view.questions)
       for (const { chapterId, start, end, text } of quotes)
         expect(chapters.find((c) => c.id === chapterId)!.text.slice(start, end)).toBe(text);
     expect(droppedNote).toContain("引用在稿子里找不到 1 个");
-    expect(calls).toBe(1);
-  });
-
-  test("问过的问题不再出现", async () => {
-    const asked = ["她把信藏进钢琴后再没提过。她是忘了，还是不敢看？"];
-    const { questions } = (await post(buildServer(), "/api/questions", { ...demo, asked })).json();
-    expect(questions).toHaveLength(2);
+    expect(view.calls).toBe(1);
   });
 
   test("没有同意发给这一家时，什么都不发送", async () => {
     const { server, sent } = spying();
+    await openBook(server);
     for (const agreedTo of ["", "别的服务商（api.other.com）"]) {
-      const response = await post(server, "/api/questions", { ...real, agreedTo });
+      const response = await post(server, QUESTIONS, { ...real, agreedTo });
       expect(response.statusCode).toBe(409);
       expect(response.json().message).toContain("某家（api.example.com）");
     }
     expect(sent()).toBe(0);
-    expect((await post(server, "/api/questions", real)).statusCode).toBe(200);
+    expect((await post(server, QUESTIONS, real)).statusCode).toBe(200);
     expect(sent()).toBe(1);
   });
 
@@ -102,21 +103,24 @@ describe("本机服务", () => {
     const failing = spying(async () => {
       throw new AiError("连不上某家");
     });
-    const response = await post(failing.server, "/api/questions", real);
+    await openBook(failing.server);
+    const response = await post(failing.server, QUESTIONS, real);
     expect(response.statusCode).toBe(502);
     expect(response.json().message).toBe("这次没成功，稿子没有受影响。原因：连不上某家。");
 
     const broken = spying(async () => {
       throw new Error("内部细节 D:/secret");
     });
-    const crashed = await post(broken.server, "/api/questions", real);
+    const crashed = await post(broken.server, QUESTIONS, real);
     expect(crashed.statusCode).toBe(500);
     expect(crashed.body).not.toContain("secret");
   });
 
   test("请求内容不对时拒绝", async () => {
-    const response = await post(buildServer(), "/api/questions", { ...demo, chapters: [] });
-    expect(response.statusCode).toBe(400);
+    const server = buildServer();
+    await openBook(server);
+    for (const wrong of [{ chapterId: undefined }, { chapterId: "c9" }, { branch: "../别处" }])
+      expect((await post(server, QUESTIONS, { ...demo, ...wrong })).statusCode).toBe(400);
   });
 
   test.each([
@@ -125,22 +129,72 @@ describe("本机服务", () => {
     ["来源不明的网页", { origin: "null" }],
     ["域名被指到本机的网页", { host: "evil.example.com:5210", origin: "http://evil.example.com:5210" }],
   ])("拒绝%s", async (_, headers) => {
-    expect((await post(buildServer(), "/api/questions", demo, headers)).statusCode).toBe(403);
+    expect((await post(buildServer(), QUESTIONS, demo, headers)).statusCode).toBe(403);
   });
 
   test("自己的页面可以用，而且页面不能连接其他服务器", async () => {
-    const response = await post(buildServer(), "/api/questions", demo, { origin: "http://127.0.0.1:5210" });
+    const server = buildServer();
+    await openBook(server);
+    const response = await post(server, QUESTIONS, demo, { origin: "http://127.0.0.1:5210" });
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
     expect(response.headers["content-security-policy"]).not.toContain("http");
   });
 });
 
+const demoAi = { service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
+const realAi = { service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
+
+describe("引导循环", () => {
+  const PUSH = `${QUESTIONS}/push`;
+
+  test("没写答案时直接要提示：返回 409，不泄露任何提示，也没有发给 AI", async () => {
+    const { server, sent } = spying();
+    await openBook(server);
+    const { view } = (await post(server, QUESTIONS, real)).json();
+    const questionId = view.questions[0].id;
+    // 同没同意发送都一样，先说的是还没有答案
+    for (const ai of [realAi, { ...realAi, agreedTo: "" }]) {
+      const refused = await post(server, PUSH, { questionId, kind: "ask", ...ai });
+      expect(refused.statusCode).toBe(409);
+      expect(refused.json()).toEqual({ message: "先写下你自己的答案，再往下走。" });
+    }
+    expect(sent()).toBe(1);
+
+    await post(server, `${QUESTIONS}/answer`, { questionId, answer: "她怕弟弟先看到。" });
+    expect((await post(server, PUSH, { questionId, kind: "ask", ...realAi, agreedTo: "" })).json().message).toContain("还没有得到你的同意");
+    const pushed = await post(server, PUSH, { questionId, kind: "ask", ...realAi });
+    expect(pushed.json().questions[0].pushes).toMatchObject([{ kind: "ask", text: "她最怕谁先看到这封信？" }]);
+    expect((await post(server, PUSH, { questionId, kind: "write", ...realAi })).statusCode).toBe(400);
+  });
+
+  test("从问题开枝；开第 4 颗种子返回 409，搁置一条之后可以再开", async () => {
+    const server = buildServer();
+    await openBook(server);
+    const own = await post(server, `${QUESTIONS}/own`, { branch: "main", chapterId: "c3", question: "沈姨到底知道多少？" });
+    const questionId = own.json().questions[0].id;
+    const fork = async (title: string, from = {}) => {
+      await post(server, `${bookPath}/branches/open`, { branch: "main" });
+      return post(server, `${bookPath}/branches`, { branch: "main", title, chapterId: "c3", ...from });
+    };
+    expect((await fork("甲", { questionId })).statusCode).toBe(409);
+    await post(server, `${QUESTIONS}/answer`, { questionId, answer: "她什么都知道。" });
+    expect((await fork("甲", { questionId })).json().branches[0]).toMatchObject({ parentId: questionId, answer: "她什么都知道。" });
+    await fork("乙");
+    const { branch } = (await fork("丙")).json();
+    const refused = await fork("丁");
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().message).toContain("「甲」「乙」「丙」");
+    expect((await post(server, `${bookPath}/branches/park`, { branch, reason: "先放一放" })).json().branches[2]).toMatchObject({ status: "parked" });
+    expect((await fork("丁")).statusCode).toBe(200);
+    expect((await post(server, `${bookPath}/branches/unpark`, { branch })).statusCode).toBe(409);
+    expect((await post(server, `${QUESTIONS}/skip`, { questionId })).json().questions[0].status).toBe("answered");
+  });
+});
+
 describe("书和故事资料", () => {
-  const demoAi = { service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
-  const realAi = { service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
-  const path = `/api/books/${encodeURIComponent("潮汐钟")}`;
-  const open = (server: ReturnType<typeof build>) => post(server, "/api/books", { name: "潮汐钟", chapters });
+  const path = bookPath;
+  const open = openBook;
 
   test("从打开稿子到采用一处改法，走完一遍", async () => {
     const server = buildServer();

@@ -6,8 +6,9 @@ import { chooseService } from "../ai/services.ts";
 import { MAX_MANUSCRIPT_CHARS } from "../config.ts";
 import { UsageError } from "../errors.ts";
 import { openFile } from "../manuscript.ts";
+import { findQuestions } from "../questions.ts";
 import { type Chapter, countChars } from "../text.ts";
-import { formatProbe, oneLine, runProbe } from "./probe.ts";
+import { formatProbe, oneLine } from "./probe.ts";
 import { confirmSend, readOptions, runCommand } from "./terminal.ts";
 
 function readChapters(file: string): Promise<Chapter[]> {
@@ -42,5 +43,5 @@ await runCommand(async () => {
     );
     console.log("正在读稿子，通常要等一会儿……");
   }
-  console.log(`\n${formatProbe(chapters, await runProbe(chapters, provider))}`);
+  console.log(`\n${formatProbe(chapters, await findQuestions(chapters, provider))}`);
 });

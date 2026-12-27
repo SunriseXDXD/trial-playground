@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { addedChars, diffChars } from "../src/diff.ts";
 import { checkRevisions, type Edit, replaceIn } from "../src/revise.ts";
-import { findNames } from "../src/story.ts";
+import { findNames } from "../src/names.ts";
 
 const chapter = { id: "c1", title: "第一章", text: "　　阿照坐着。他是左撇子，字往一边倒。\n　　“谁的信？”阿照问。" };
 const pending = [{ id: "r1", added: 3 }];

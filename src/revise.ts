@@ -3,7 +3,8 @@ import { MAX_SENTENCE_CHARS, SPARE_CHARS } from "./config.ts";
 import { addedChars } from "./diff.ts";
 import { locateQuote } from "./quotes.ts";
 import type { Revision } from "./schema.ts";
-import { type Correction, namesOf, type Story } from "./story.ts";
+import { namesOf } from "./names.ts";
+import type { Correction, Story } from "./story.ts";
 import { type Chapter, countChars } from "./text.ts";
 
 /** 稿子里要跟着资料改的一处。改不改、改成什么，都由作者点了才算 */

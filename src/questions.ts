@@ -1,6 +1,9 @@
+import { type AiReply, complete, type Provider } from "./ai/complete.ts";
+import { buildGapRequest } from "./ai/prompts.ts";
 import { ADVICE_WORDS, MAX_QUESTION_CHARS, MAX_QUESTIONS, REPEAT_SIMILARITY } from "./config.ts";
+import type { Known } from "./manuscript.ts";
 import { checkQuote, type LocatedQuote } from "./quotes.ts";
-import type { GapCandidate, GapType } from "./schema.ts";
+import { GapAnswer, type GapCandidate, type GapType } from "./schema.ts";
 import type { Chapter } from "./text.ts";
 
 export type CheckedQuestion = { type: GapType; question: string; quotes: LocatedQuote[] };
@@ -26,7 +29,7 @@ function pairs(text: string): Set<string> {
 }
 
 /** 相邻两字的重合程度，换几个字的同一个问题也能认出来 */
-function isRepeat(a: string, b: string): boolean {
+export function isRepeat(a: string, b: string): boolean {
   const [x, y] = [pairs(a), pairs(b)];
   if (x.size + y.size === 0) return a === b;
   return (2 * x.intersection(y).size) / (x.size + y.size) >= REPEAT_SIMILARITY;
@@ -64,4 +67,12 @@ export function pickQuestions(
     questions.push(...passed.splice(passed.indexOf(best), 1));
   }
   return { questions, dropped };
+}
+
+export type Found = { questions: CheckedQuestion[]; dropped: DropReason[]; replies: AiReply[] };
+
+/** 找一次问题：问 AI、核对出处、筛选。known 和 story 是整理好的故事资料，没有就只读正文 */
+export async function findQuestions(chapters: Chapter[], provider: Provider, asked: string[] = [], known?: Known, story = ""): Promise<Found> {
+  const { value, replies } = await complete(provider, buildGapRequest(chapters, asked, known, story), GapAnswer);
+  return { ...pickQuestions(value.items, chapters, asked), replies };
 }

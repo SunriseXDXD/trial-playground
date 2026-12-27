@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Extract } from "../src/extract.ts";
-import { addCorrection, type Change, composeStory, type Correction, toNames } from "../src/story.ts";
+import { addCorrection, type Change, composeStory, type Correction, storyText, toNames } from "../src/story.ts";
 
 const chapters = [
   { id: "c1", title: "第一章 信", text: "阿照坐在门槛上。他是左撇子，字往一边倒。林岚把信塞进钢琴。" },
@@ -141,5 +141,37 @@ describe("作者的修改", () => {
     expect(s.plots[0]).toMatchObject({ happened: "林岚烧信。", mine: { happened: true, changed: false } });
     expect(s.threads[0]).toMatchObject({ resolved: true, mine: true });
     expect(log.map((c) => c.review)).toEqual(["pending", "none", "none"]);
+  });
+});
+
+describe("把故事资料写成文字，给 AI 看", () => {
+  const both = new Set(["c1", "c2"]);
+
+  test("人物、各章和伏笔都带上出处在哪一章", () => {
+    expect(storyText(story(), both)).toBe(
+      [
+        "人物：",
+        "- 阿照（也叫：弟弟）。惯用手：左撇子 c1「他是左撇子」；惯用手：右手写字 c2「右手握着铅笔」。最近：弟弟在家（c2）",
+        "- 林岚。最近：林岚在家（c1）",
+        "- 沈姨。最近：沈姨在家（c2）",
+        "各章：",
+        "- c1 第一章 信：林岚藏信。有了秘密。",
+        "- c2 第二章 台风：台风来了。停电。",
+        "伏笔：",
+        "- 藏进钢琴的信（还没交代）c1「林岚把信塞进钢琴」",
+      ].join("\n"),
+    );
+  });
+
+  test("作者改过的为准；出处已经不在稿子里的不写", () => {
+    const later = chapters.with(1, { ...chapters[1]!, text: "弟弟换了左手。" });
+    const text = storyText(composeStory(later, extracts, null, edit(hand("左撇子", "右撇子"))), new Set(["c1"]));
+    expect(text).toContain("惯用手：右撇子");
+    expect(text).not.toContain("右手写字");
+    expect(text).toContain("- c2 第二章 台风（后来改过，可能不准）：台风来了。");
+  });
+
+  test("什么都没整理过时是空的", () => {
+    expect(storyText(story([], new Map()), new Set())).toBe("");
   });
 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_FACT_CHARS } from "./config.ts";
 import type { Extract } from "./extract.ts";
+import { findNames, namesOf } from "./names.ts";
 import { checkQuote, type LocatedQuote } from "./quotes.ts";
 import type { MergeAnswer } from "./schema.ts";
 import type { Chapter } from "./text.ts";
@@ -109,16 +110,6 @@ export function toNames(answer: MergeAnswer, extracts: Map<string, Extract>): Na
     return also.length > 0 ? [{ desc: also.includes(desc) ? desc : also[0]!, also }] : [];
   });
   return { characters, threads };
-}
-
-/** 稿子里用来指这个人的所有写法 */
-export const namesOf = (c: Character) => [...new Set([c.name, c.key, ...c.former, ...c.aliases])];
-
-/** 找出旧名字出现的每一处。others 是别人的名字和新名字，里面碰巧含有旧名字的不算 */
-export function findNames(text: string, old: string[], others: string[]): number[] {
-  const all = [...new Set([...old, ...others])].filter(Boolean).sort((a, b) => b.length - a.length);
-  const pattern = new RegExp(all.map((name) => name.replace(/[\\^$.*+?()[\]{}|\/-]/g, "\\$&")).join("|"), "g");
-  return [...text.matchAll(pattern)].filter(([name]) => !others.includes(name)).map((match) => match.index);
 }
 
 /** 各章的整理结果合起来，再依次套上作者的修改。作者改过的，AI 怎么重新整理都不会盖掉 */
@@ -237,6 +228,35 @@ export function composeStory(chapters: Chapter[], extracts: Map<string, Extract>
   }
   const unread = chapters.filter((c) => !extracts.has(c.id) && c.text.trim() !== "").map((c) => c.id);
   return { characters, plots, threads, removed, unread };
+}
+
+/** 故事资料写成文字，找问题时给 AI 看。出处已经不在稿子里的不写，免得它照着旧内容提问 */
+export function storyText({ characters, plots, threads }: Story, fresh: Set<string>): string {
+  const where = ({ chapterId, text }: LocatedQuote) => `${chapterId}「${text.replace(/\s+/g, "")}」`;
+  const section = (title: string, lines: string[]) => (lines.length > 0 ? [`${title}：`, ...lines.map((line) => `- ${line}`)] : []);
+  const about = (character: Character) => {
+    const { name, facts, last } = character;
+    const also = namesOf(character).filter((n) => n !== name);
+    const known = facts.filter((f) => f.mine || f.quotes.length > 0);
+    return [
+      also.length > 0 ? `${name}（也叫：${also.join("、")}）` : name,
+      known.map((f) => [`${f.attr}：${f.value}`, ...(f.mine ? [] : f.quotes.map(where))].join(" ")).join("；"),
+      last ? `最近：${last.state}（${last.chapterId}）` : "",
+    ]
+      .filter(Boolean)
+      .join("。");
+  };
+  const told = plots.filter((p) => p.happened || p.changed);
+  return [
+    ...section("人物", characters.map(about)),
+    ...section("各章", told.map((p) => `${p.chapterId} ${p.title}${p.read && !fresh.has(p.chapterId) ? "（后来改过，可能不准）" : ""}：${p.happened}${p.changed}`)),
+    ...section(
+      "伏笔",
+      threads
+        .filter((t) => t.mine || t.steps.length > 0)
+        .map((t) => `${t.desc}（${t.resolved ? "已经交代" : "还没交代"}）${t.steps.map((step) => where(step.quote)).join("、")}`),
+    ),
+  ].join("\n");
 }
 
 /** 内容变了，稿子才可能对不上。只换说法、删掉一条、标记伏笔交代了没有，都不影响稿子。改名由程序找，不用问 AI */

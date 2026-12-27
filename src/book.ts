@@ -3,12 +3,24 @@ import fs from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
-import { buildMergeRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
-import { ARCHIVE_EVERY, MAIN, MAX_BRANCH_NAME, MAX_REVISE_CHAPTERS } from "./config.ts";
-import { UsageError } from "./errors.ts";
-import { writtenChars } from "./diff.ts";
+import { buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
+import {
+  ARCHIVE_EVERY,
+  MAIN,
+  MAX_ANSWER_CHARS,
+  MAX_BRANCH_NAME,
+  MAX_OWN_QUESTION,
+  MAX_PUSHES,
+  MAX_REVISE_CHAPTERS,
+  MIN_ANSWER_CHARS,
+} from "./config.ts";
+import { countWords, writtenChars } from "./diff.ts";
+import { NotYetError, UsageError } from "./errors.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
+import { pushAnswer } from "./push.ts";
+import { type DropReason, findQuestions } from "./questions.ts";
 import { candidateChapters, checkRevisions, Edit, reanchor, replaceIn } from "./revise.ts";
+import { findNames, namesOf } from "./names.ts";
 import { MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
 import {
   addCorrection,
@@ -17,11 +29,10 @@ import {
   composeStory,
   Correction,
   describeChange,
-  findNames,
   Names,
-  namesOf,
   reviewOf,
   type Story,
+  storyText,
   toNames,
 } from "./story.ts";
 import {
@@ -41,8 +52,23 @@ import {
   writeData,
 } from "./store.ts";
 import { type Chapter, countChars, fingerprint, isChapterTitle, joinChapters, lastSentence, NEW_TITLE, nextTitle } from "./text.ts";
-import { type BranchView, EMPTY_TREE, NO_PROGRESS, Progress, refOf, Tree } from "./tree.ts";
-
+import {
+  amend,
+  branchesOf,
+  type Branch,
+  type BranchView,
+  EMPTY_TREE,
+  grow,
+  lineage,
+  needSeedRoom,
+  NO_PROGRESS,
+  Progress,
+  type PushKind,
+  type Question,
+  questionsOf,
+  refOf,
+  Tree,
+} from "./tree.ts";
 
 /** 页面看到的一本书 */
 export type BookView = {
@@ -55,6 +81,8 @@ export type BookView = {
   /** 正在写的是哪条枝；主稿是 "main" */
   branch: string;
   branches: BranchView[];
+  /** 整本书的问题。parentId 是在哪条枝上提的 */
+  questions: Question[];
   chapters: Chapter[];
   story: Story;
   /** 整理过之后又改过的章节。资料还是以前的 */
@@ -78,6 +106,8 @@ export type Arrangement =
   | { action: "up" | "down" | "join" | "remove"; chapterId: string }
   | { action: "split"; chapterId: string; at: number };
 export type EditAction = { action: "adopt"; text: string } | { action: "keep" } | { action: "undo" };
+/** 从现在的样子开一条枝。从问题开枝时，写明是哪个问题、选中了哪句提示 */
+export type Forking = { branch: string; title: string; chapterId: string; questionId?: string; hint?: string };
 /** look：只看看是不是新书，不写入。ask：内容不一样时先问作者 */
 export type OpenMode = "look" | "ask" | "update" | "copy";
 
@@ -229,8 +259,8 @@ export function openLibrary(root: string) {
   /** 开枝时的正文不会变，记住最近用到的一份，不用每次都从存档里读 */
   let base: { commit: string; chapters: Chapter[] } | null = null;
   /** 正在写的这条枝新写了多少字 */
-  async function writtenOn(book: string, { current, nodes }: Tree, chapters: Chapter[]): Promise<number> {
-    const branch = nodes.find((b) => b.id === current);
+  async function writtenOn(book: string, tree: Tree, chapters: Chapter[]): Promise<number> {
+    const branch = branchesOf(tree).find((b) => b.id === tree.current);
     if (!branch) return 0;
     if (base?.commit !== branch.baseCommit) base = { commit: branch.baseCommit, chapters: await chaptersAt(book, branch.baseCommit) };
     return writtenChars(base.chapters, chapters);
@@ -243,7 +273,7 @@ export function openLibrary(root: string) {
     const progress = { edits, read, reviews };
     writeData(book, `branches/${tree.current}.json`, progress);
     const now = { written: await writtenOn(book, tree, chapters), savedAt: savedAt(book) };
-    return { tree: { ...tree, nodes: tree.nodes.map((b) => (b.id === tree.current ? { ...b, ...now } : b)) }, progress };
+    return { tree: amend(tree, "branch", tree.current, now), progress };
   }
 
   /** 换到另一条枝上。每一步都能重做，断在哪里，下次打开都从头再做一遍 */
@@ -317,8 +347,12 @@ export function openLibrary(root: string) {
 
   const show = async (id: string, calls = 0) => present(id, await open(id), calls);
   async function present(id: string, state: State, calls = 0): Promise<BookView> {
-    const { book, tree, chapters, story, edits, corrections } = state;
-    const now = { written: await writtenOn(book, tree, chapters), savedAt: savedAt(book) };
+    const { book, chapters, story, edits, corrections } = state;
+    const now = { written: await writtenOn(book, state.tree, chapters), savedAt: savedAt(book) };
+    const tree = amend(state.tree, "branch", state.tree.current, now);
+    // 刚写满 300 字：马上记下来，之后再删掉也还是活枝
+    const sprouted = branchesOf(tree).find((b) => b.id === tree.current && grow(b) !== b);
+    if (sprouted) writeTree(book, amend(tree, "branch", sprouted.id, { status: "alive" }));
     const waiting = corrections.map((c) => ({ correction: c, left: remaining(c, state) })).filter(({ left }) => left.length > 0);
     const left = [...new Set(waiting.flatMap((o) => o.left))];
     version = Math.max(version + 1, Date.now());
@@ -328,10 +362,11 @@ export function openLibrary(root: string) {
       folder: book,
       savedAt: now.savedAt,
       branch: tree.current,
-      branches: tree.nodes.map(({ id, parentId, title, startChapterId, written, savedAt }) => ({
-        ...{ id, parentId, title, startChapterId, written, savedAt },
-        ...(id === tree.current && now),
+      branches: branchesOf(tree).map(grow).map(({ id, parentId, title, startChapterId, status, answer, hint, decision, written, savedAt }) => ({
+        ...{ id, parentId, title, startChapterId, status, answer, hint, written, savedAt },
+        reason: decision?.reason ?? null,
       })),
+      questions: questionsOf(tree),
       chapters,
       story,
       stale: chapters.filter((c) => c.text.trim() !== "" && isStale(state, c)).map((c) => c.id),
@@ -405,12 +440,33 @@ export function openLibrary(root: string) {
   }
 
   function known({ tree }: State, branch: string): void {
-    if (branch !== MAIN && !tree.nodes.some((b) => b.id === branch)) throw new UsageError("找不到这条枝。请刷新页面再试。");
+    if (branch !== MAIN && !branchesOf(tree).some((b) => b.id === branch)) throw new UsageError("找不到这条枝。请刷新页面再试。");
   }
   async function move(state: State, to: string): Promise<void> {
     const { tree } = await leave(state);
     writeTree(state.book, tree);
     await arrive(state.book, to);
+  }
+
+  /** 改树上的一条枝，或一个问题。里面有作者写的字，所以留备份 */
+  const plant = (state: State, tree: Tree) => writeTree(state.book, (state.tree = tree), { backup: true });
+  const asked = ({ tree }: State, questionId: string): Question => {
+    const question = questionsOf(tree).find((q) => q.id === questionId);
+    if (!question) throw new UsageError("找不到这个问题。请刷新页面再试。");
+    return question;
+  };
+  const branchOf = (state: State, id: string): Branch => {
+    const branch = branchesOf(state.tree).find((b) => b.id === id);
+    if (!branch) throw new UsageError("找不到这条枝。请刷新页面再试。");
+    return branch;
+  };
+  /** 作者先答，AI 后说 */
+  function needAnswer(question: Question): string {
+    if (question.answer === null) throw new NotYetError("先写下你自己的答案，再往下走。");
+    return question.answer;
+  }
+  function needPushRoom({ pushes }: Question): void {
+    if (pushes.length >= MAX_PUSHES) throw new NotYetError(`同一个问题最多推 ${MAX_PUSHES} 次。可以开枝去写了。`);
   }
 
   const about = (state: State, correctionId: string) => {
@@ -754,21 +810,126 @@ export function openLibrary(root: string) {
         return show(id);
       }),
 
+    /** 找三个问题，记在提问时的那条枝上。读到 chapterId 这一章为止 */
+    async ask(id: string, { branch, chapterId }: { branch: string; chapterId: string }, provider: Provider): Promise<{ view: BookView; dropped: DropReason[] }> {
+      const state = await exclusive(() => open(id));
+      stay(state, branch);
+      const chapters = state.chapters.slice(0, state.chapters.findIndex((c) => c.id === chapterId) + 1);
+      if (chapters.length === 0) throw new UsageError("找不到这一章。请刷新页面再试。");
+      const fresh = new Set(chapters.filter((c) => state.extracts.has(c.id) && !isStale(state, c)).map((c) => c.id));
+      // 资料只写到这一章为止，后面的事不能提前说出来
+      const story = storyText(compose({ ...state, chapters }), fresh);
+      const line = lineage(state.tree, branch);
+      const before = questionsOf(state.tree).filter((q) => line.includes(q.parentId)).map((q) => q.question);
+      const { questions, dropped, replies } = await findQuestions(chapters, provider, before, { fresh, story: state.story }, story);
+      return exclusive(async () => {
+        const now = await open(id);
+        const createdAt = new Date().toISOString();
+        const found = questions.map((q): Question => ({
+          ...{ kind: "question", id: randomUUID().slice(0, 8), parentId: branch, chapterId, ...q },
+          ...{ status: "open", answer: null, pushes: [], createdAt },
+        }));
+        if (found.length > 0) plant(now, { ...now.tree, nodes: [...now.tree.nodes, ...found] });
+        return { view: await present(id, now, callsOf(replies)), dropped };
+      });
+    },
+
+    /** 记下作者自己的问题 */
+    ownQuestion: (id: string, { branch, chapterId, question }: { branch: string; chapterId: string; question: string }) =>
+      exclusive(async () => {
+        const state = await open(id);
+        stay(state, branch);
+        const text = question.trim().replace(/\s+/g, " ");
+        if (text === "" || text.length > MAX_OWN_QUESTION) throw new UsageError(`写下你的问题，最多 ${MAX_OWN_QUESTION} 个字。`);
+        const own: Question = {
+          ...{ kind: "question", id: randomUUID().slice(0, 8), parentId: branch, chapterId, type: "own", question: text, quotes: [] },
+          ...{ status: "open", answer: null, pushes: [], createdAt: new Date().toISOString() },
+        };
+        plant(state, { ...state.tree, nodes: [...state.tree.nodes, own] });
+        return present(id, state);
+      }),
+
+    /** 作者的答案。写过之后还能改 */
+    answer: (id: string, questionId: string, answer: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        asked(state, questionId);
+        const text = answer.trim();
+        if (countWords(text) < MIN_ANSWER_CHARS) throw new UsageError(`答案至少 ${MIN_ANSWER_CHARS} 个字，标点不算。`);
+        if (text.length > MAX_ANSWER_CHARS) throw new UsageError(`答案最多 ${MAX_ANSWER_CHARS} 个字，再长就直接开枝去写吧。`);
+        plant(state, amend(state.tree, "question", questionId, { status: "answered", answer: text }));
+        return present(id, state);
+      }),
+
+    /** 对这个问题不感兴趣。答过的不动 */
+    skip: (id: string, questionId: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        if (asked(state, questionId).status === "open") plant(state, amend(state.tree, "question", questionId, { status: "skipped" }));
+        return present(id, state);
+      }),
+
+    /** 推一把。没有答案时连服务商都不取，什么都不会发出去 */
+    async push(id: string, questionId: string, kind: PushKind, choose: () => Provider): Promise<BookView> {
+      const question = asked(await exclusive(() => open(id)), questionId);
+      needAnswer(question);
+      needPushRoom(question);
+      const { value, replies } = await complete(choose(), buildPushRequest(question, kind), pushAnswer(question));
+      return exclusive(async () => {
+        const state = await open(id);
+        const now = asked(state, questionId);
+        needPushRoom(now); // 等 AI 的时候可能又推了几次
+        const push = { kind, text: value.text.trim(), at: new Date().toISOString() };
+        plant(state, amend(state.tree, "question", questionId, { pushes: [...now.pushes, push] }));
+        return present(id, state, callsOf(replies));
+      });
+    },
+
+    /** 以后再写。要写一句理由，过一阵子回来才知道当时怎么想的 */
+    park: (id: string, branch: string, reason: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        branchOf(state, branch);
+        const text = reason.trim().replace(/\s+/g, " ");
+        if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句搁置的理由，最多 ${MAX_ANSWER_CHARS} 个字。`);
+        plant(state, amend(state.tree, "branch", branch, { status: "parked", decision: { reason: text, at: new Date().toISOString() } }));
+        return present(id, state);
+      }),
+    unpark: (id: string, branch: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        const parked = branchOf(state, branch);
+        if (parked.status === "parked") {
+          const back = grow({ ...parked, status: "seed", decision: null });
+          if (back.status === "seed") needSeedRoom(state.tree);
+          plant(state, amend(state.tree, "branch", branch, back));
+        }
+        return present(id, state);
+      }),
+
     /** 从现在的样子开一条枝，然后就在上面写 */
-    fork: (id: string, { branch, title, chapterId }: { branch: string; title: string; chapterId: string }) =>
+    fork: (id: string, { branch, title, chapterId, questionId, hint }: Forking) =>
       exclusive(async () => {
         const state = await open(id);
         stay(state, branch);
         const name = title.trim().replace(/\s+/g, " ");
         if (name === "" || name.length > MAX_BRANCH_NAME) throw new UsageError(`给这条枝起个名字，最多 ${MAX_BRANCH_NAME} 个字。`);
         const { book } = state;
+        const from = questionId === undefined ? null : asked(state, questionId);
+        const answer = from && needAnswer(from);
+        if (from && from.parentId !== branch) throw new UsageError("这个问题是在另一条枝上提的。请刷新页面再试。");
+        if (hint !== undefined && !from?.pushes.some((p) => p.text === hint)) throw new UsageError("找不到这句提示。请刷新页面再试。");
+        needSeedRoom(state.tree);
         const { tree, progress } = await leave(state);
         const node = randomUUID().slice(0, 8);
         const at = new Date().toISOString();
         const baseCommit = await fork(book, refOf(node));
         writeData(book, `branches/${node}.json`, progress);
-        const grown = { kind: "branch" as const, id: node, parentId: branch, title: name, ref: `node/${node}`, baseCommit, startChapterId: chapterId };
-        writeTree(book, { ...tree, nodes: [...tree.nodes, { ...grown, written: 0, savedAt: at, createdAt: at }] }, { backup: true });
+        const grown: Branch = {
+          ...{ kind: "branch", id: node, parentId: from?.id ?? branch, title: name, ref: `node/${node}`, baseCommit, startChapterId: chapterId },
+          ...{ status: "seed", answer, hint: hint ?? null, decision: null, written: 0, savedAt: at, createdAt: at },
+        };
+        writeTree(book, { ...tree, nodes: [...tree.nodes, grown] }, { backup: true });
         await arrive(book, node);
         return show(id);
       }),
@@ -786,11 +947,11 @@ export function openLibrary(root: string) {
     exportText: (id: string, branch?: string): Promise<{ name: string; text: string }> =>
       exclusive(async () => {
         const state = await open(id);
-        const { current, nodes } = state.tree;
+        const { current } = state.tree;
         const which = branch ?? current;
         known(state, which);
         const chapters = which === current ? state.chapters : await chaptersAt(state.book, refOf(which));
-        const title = nodes.find((b) => b.id === which)?.title;
+        const title = branchesOf(state.tree).find((b) => b.id === which)?.title;
         return {
           name: `${id}${title ? `（${folderName(title)}）` : ""}.txt`,
           text: chapters.map(({ title, text }) => `${title}\n\n${text}\n`).join("\n"),

@@ -7,9 +7,10 @@ import { z } from "zod";
 import { AiError, type Provider } from "../ai/complete.ts";
 import { chooseService, listServices, type Purpose, type ServiceOptions } from "../ai/services.ts";
 import { openLibrary } from "../book.ts";
-import { UsageError } from "../errors.ts";
-import { formatDropped, runProbe } from "../probe/probe.ts";
+import { NotYetError, UsageError } from "../errors.ts";
+import { formatDropped } from "../probe/probe.ts";
 import { Change } from "../story.ts";
+import { PushKind } from "../tree.ts";
 
 const PAGE = fileURLToPath(new URL("../../dist/", import.meta.url));
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
@@ -32,14 +33,15 @@ const Arrange = z.discriminatedUnion("action", [
   OnBranch.extend({ action: z.enum(["up", "down", "join", "remove"]), chapterId: z.string() }),
   OnBranch.extend({ action: z.literal("split"), chapterId: z.string(), at: z.number().int() }),
 ]);
-const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string() });
+const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string(), questionId: z.string().optional(), hint: z.string().optional() });
 const WithAi = z.object({
   service: ServiceChoice,
   /** 作者同意把稿子发到哪里。和实际要发的地方不一样，就不发送 */
   agreedTo: z.string(),
 });
-/** chapters：从开头到当前章，最后一章是当前章 */
-const FindQuestions = WithAi.extend({ chapters: Chapters, asked: z.array(z.string()) });
+const Ask = WithAi.extend({ branch: z.string(), chapterId: z.string() });
+const Own = OnBranch.extend({ chapterId: z.string(), question: z.string() });
+const OnQuestion = z.object({ questionId: z.string() });
 const WithChapter = WithAi.extend({ chapterId: z.string() });
 const OpenBook = z.object({ name: z.string(), chapters: Chapters, mode: z.enum(["look", "ask", "update", "copy"]).optional() });
 const SettleEdit = z.object({ editId: z.string() }).and(
@@ -88,7 +90,7 @@ export function buildServer({
   });
 
   server.setErrorHandler((error, _request, reply) => {
-    if (error instanceof NotAgreed) return reply.code(409).send({ message: error.message });
+    if (error instanceof NotAgreed || error instanceof NotYetError) return reply.code(409).send({ message: error.message });
     if (error instanceof AiError) return reply.code(502).send({ message: `这次没成功，稿子没有受影响。原因：${error.message}。` });
     if (error instanceof UsageError || error instanceof RangeError) return reply.code(400).send({ message: error.message });
     const status = error instanceof z.ZodError ? 400 : ((error as { statusCode?: number }).statusCode ?? 500);
@@ -103,19 +105,6 @@ export function buildServer({
     const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "read"]).optional() }).parse(request.body);
     const { provider, model } = choose(choice, purpose ?? "think");
     return { destination: provider.destination, model };
-  });
-
-  server.post("/api/questions", async (request) => {
-    const { chapters, asked, ...ai } = FindQuestions.parse(request.body);
-    const { questions, dropped, replies } = await runProbe(chapters, agreed(ai, "think"), asked);
-    const sum = (key: "inputTokens" | "outputTokens") => replies.reduce((total, r) => total + r[key], 0);
-    return {
-      questions,
-      droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个候选没通过检查，已丢弃：${formatDropped(dropped)}。` : "",
-      model: replies.at(-1)!.model,
-      calls: replies.length,
-      tokens: sum("inputTokens") + sum("outputTokens"),
-    };
   });
 
   type Book = { Params: { id: string } };
@@ -134,7 +123,29 @@ export function buildServer({
   server.post<Book>("/api/books/:id/branches", async ({ params, body }) => library.fork(params.id, Fork.parse(body)));
   server.post<Book>("/api/books/:id/branches/open", async ({ params, body }) => library.open(params.id, OnBranch.parse(body).branch));
 
-  // 这三个会调用 AI
+  server.post<Book>("/api/books/:id/branches/park", async ({ params, body }) => {
+    const { branch, reason } = OnBranch.extend({ reason: z.string() }).parse(body);
+    return library.park(params.id, branch, reason);
+  });
+  server.post<Book>("/api/books/:id/branches/unpark", async ({ params, body }) => library.unpark(params.id, OnBranch.parse(body).branch));
+
+  server.post<Book>("/api/books/:id/questions/own", async ({ params, body }) => library.ownQuestion(params.id, Own.parse(body)));
+  server.post<Book>("/api/books/:id/questions/answer", async ({ params, body }) => {
+    const { questionId, answer } = OnQuestion.extend({ answer: z.string() }).parse(body);
+    return library.answer(params.id, questionId, answer);
+  });
+  server.post<Book>("/api/books/:id/questions/skip", async ({ params, body }) => library.skip(params.id, OnQuestion.parse(body).questionId));
+
+  // 下面五个会调用 AI
+  server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
+    const { branch, chapterId, ...ai } = Ask.parse(body);
+    const { view, dropped } = await library.ask(params.id, { branch, chapterId }, agreed(ai, "think"));
+    return { view, droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个候选没通过检查，已丢弃：${formatDropped(dropped)}。` : "" };
+  });
+  server.post<Book>("/api/books/:id/questions/push", async ({ params, body }) => {
+    const { questionId, kind, ...ai } = WithAi.extend({ questionId: z.string(), kind: PushKind }).parse(body);
+    return library.push(params.id, questionId, kind, () => agreed(ai, "think"));
+  });
   server.post<Book>("/api/books/:id/read", async ({ params, body }) => {
     const { chapterId, ...ai } = WithChapter.parse(body);
     return library.read(params.id, chapterId, agreed(ai, "read"));

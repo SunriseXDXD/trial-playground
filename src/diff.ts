@@ -40,7 +40,7 @@ export function sameEnds(before: string, after: string): { head: number; tail: n
 }
 
 /** 有几个字，不算空白和标点 */
-const countWords = (text: string) => [...text.replace(/[\p{P}\p{S}\s]/gu, "")].length;
+export const countWords = (text: string) => [...text.replace(/[\p{P}\p{S}\s]/gu, "")].length;
 
 /** 新加了多少字，不算空白和标点 */
 export function addedChars(before: string, after: string): number {

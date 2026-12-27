@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
 import { AiError, type Provider } from "../ai/complete.ts";
 import { locateQuote } from "../quotes.ts";
-import type { CheckedQuestion, DropReason } from "../questions.ts";
+import { type CheckedQuestion, type DropReason, findQuestions } from "../questions.ts";
 import type { GapType } from "../schema.ts";
 import { type Chapter, decodeText, splitChapters } from "../text.ts";
-import { runProbe } from "./probe.ts";
 
 /** 测试稿里埋好的三个空白，见 DESIGN.md 附录 A */
 const PLANTED: { name: string; types: GapType[]; evidence: { chapterId: string; text: string }[] }[] = [
@@ -48,7 +47,7 @@ export async function runAcceptance(provider: Provider, times: number): Promise<
   const runs = await Promise.all(
     Array.from({ length: times }, async (): Promise<AcceptRun> => {
       try {
-        const { questions, dropped } = await runProbe(chapters, provider);
+        const { questions, dropped } = await findQuestions(chapters, provider);
         return { questions, dropped, found: foundGaps(questions, chapters) };
       } catch (error) {
         if (!(error instanceof AiError)) throw error;

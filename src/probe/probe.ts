@@ -1,16 +1,5 @@
-import { type AiReply, complete, type Provider } from "../ai/complete.ts";
-import { buildGapRequest } from "../ai/prompts.ts";
-import { type CheckedQuestion, type DropReason, pickQuestions } from "../questions.ts";
-import { GapAnswer } from "../schema.ts";
+import type { DropReason, Found } from "../questions.ts";
 import type { Chapter } from "../text.ts";
-
-export type ProbeResult = { questions: CheckedQuestion[]; dropped: DropReason[]; replies: AiReply[] };
-
-/** 找一次问题：问 AI、核对出处、筛选 */
-export async function runProbe(chapters: Chapter[], provider: Provider, asked: string[] = []): Promise<ProbeResult> {
-  const { value, replies } = await complete(provider, buildGapRequest(chapters, asked), GapAnswer);
-  return { ...pickQuestions(value.items, chapters, asked), replies };
-}
 
 const REASONS: Record<DropReason, string> = {
   quote: "引用在稿子里找不到",
@@ -27,7 +16,7 @@ export function formatDropped(dropped: DropReason[]): string {
   return [...counts].map(([reason, all]) => `${REASONS[reason]} ${all.length} 个`).join("，");
 }
 
-export function formatProbe(chapters: Chapter[], { questions, dropped, replies }: ProbeResult): string {
+export function formatProbe(chapters: Chapter[], { questions, dropped, replies }: Found): string {
   const titles = new Map(chapters.map((c) => [c.id, oneLine(c.title)]));
   const lines: string[] = [];
 

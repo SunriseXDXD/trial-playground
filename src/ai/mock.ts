@@ -110,9 +110,14 @@ function revise(prompt: string): Revision[] {
   );
 }
 
+/** 演示用的提示，每种推法一句 */
+const PUSHES = { 追问: "她最怕谁先看到这封信？", 加限制: "这一场里，谁都不许说真话。", 换条件: "如果先知道真相的是弟弟呢？" };
+const push = (prompt: string) => ({ text: PUSHES[prompt.match(/推的方式是「(.+?)」/)![1] as keyof typeof PUSHES] });
+
 function answer({ task, user }: AiRequest): object {
   if (task === "read") return read(user);
   if (task === "merge") return merge(user);
+  if (task === "push") return push(user);
   return { items: task === "revise" ? revise(user) : GAPS };
 }
 
