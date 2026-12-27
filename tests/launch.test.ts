@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { needsInstall, runningAt } from "../src/server/ready.ts";
+import { listenOn, needsInstall, runningAt } from "../src/server/ready.ts";
 import { buildServer } from "../src/server/server.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -39,10 +39,29 @@ describe("已经开着一个的时候", () => {
 
   test("放书的位置一样，才算是同一个", async () => {
     const { server, port } = await start(join(dir, "书"));
-    expect(await runningAt(port, join(dir, "书"))).toBe(true);
-    expect(await runningAt(port, join(dir, "别的书"))).toBe(false);
+    expect(await runningAt([port], join(dir, "书"))).toBe(port);
+    expect(await runningAt([port], join(dir, "别的书"))).toBeUndefined();
     await server.close();
-    expect(await runningAt(port, join(dir, "书"))).toBe(false);
+    expect(await runningAt([port], join(dir, "书"))).toBeUndefined();
+  });
+
+  test("前面的端口被别的程序占着，也找得到开在后面的那一个", async () => {
+    const other = await start(join(dir, "别的书"));
+    const mine = await start(join(dir, "书"));
+    expect(await runningAt([other.port, mine.port], join(dir, "书"))).toBe(mine.port);
+    await Promise.all([other.server.close(), mine.server.close()]);
+  });
+
+  test("端口被占着就用下一个，全占着就让系统挑", async () => {
+    const taken = await Promise.all([start(join(dir, "一")), start(join(dir, "二")), start(join(dir, "三"))]);
+    const free = taken.pop()!;
+    await free.server.close();
+    const ports = taken.map((t) => t.port);
+    const third = buildServer({ env: {}, config: join(dir, "设置"), books: join(dir, "三") });
+    expect(await listenOn(third, [...ports, free.port])).toBe(`http://127.0.0.1:${free.port}`);
+    const fourth = buildServer({ env: {}, config: join(dir, "设置"), books: join(dir, "四") });
+    expect(await listenOn(fourth, [...ports, free.port])).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    await Promise.all([third, fourth, ...taken.map((t) => t.server)].map((s) => s.close()));
   });
 });
 
