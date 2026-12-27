@@ -1,14 +1,24 @@
 import { MAX_MANUSCRIPT_CHARS } from "./config.ts";
+import { readDocx } from "./docx.ts";
 import { UsageError } from "./errors.ts";
-import { type Chapter, countChars, decodeText, splitChapters } from "./text.ts";
+import { type Chapter, countChars, decodeText, markdownTitle, splitChapters } from "./text.ts";
 
-/** 把一个 txt 文件读成分好章的稿子。命令行和网页共用，网页里直接在浏览器中运行 */
-export function openManuscript(fileName: string, content: Uint8Array): Chapter[] {
+/** 去掉后缀的文件名，用作书名 */
+export const bookName = (fileName: string) => fileName.replace(/\.[^.]*$/, "");
+
+/** 把一个纯文本文件读成分好章的稿子。网页里直接在浏览器中运行 */
+export function openManuscript(fileName: string, content: Uint8Array | string): Chapter[] {
   if (/\.(docx?|wps|pdf|rtf|odt)$/i.test(fileName))
-    throw new UsageError("现在只能读 txt。请在 Word 里把稿子“另存为”纯文本（.txt）再试。");
-  const chapters = splitChapters(decodeText(content), fileName.replace(/\.[^.]*$/, ""));
+    throw new UsageError("只能读 txt、md 和 docx。请在 Word 或 WPS 里把稿子“另存为”docx 或纯文本（.txt）再试。");
+  const text = typeof content === "string" ? content : decodeText(content);
+  const chapters = splitChapters(text, bookName(fileName), /\.(md|markdown)$/i.test(fileName) ? markdownTitle : undefined);
   if (chapters.length === 0) throw new UsageError("这个文件里没有文字。");
   return chapters;
+}
+
+/** 打开一个稿子文件，Word 的也行 */
+export async function openFile(fileName: string, content: Uint8Array): Promise<Chapter[]> {
+  return /\.docx$/i.test(fileName) ? openManuscript(`${bookName(fileName)}.txt`, await readDocx(content)) : openManuscript(fileName, content);
 }
 
 /** 决定这次发哪几章。最后一章是当前章，一定要发；总字数超限时，先去掉离当前章最远的章节。 */

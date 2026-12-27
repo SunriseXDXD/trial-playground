@@ -12,12 +12,15 @@ import { buildServer as build } from "../src/server/server.ts";
 let books: string;
 beforeEach(() => (books = mkdtempSync(join(tmpdir(), "books-"))));
 afterEach(() => rmSync(books, { recursive: true, force: true }));
-const buildServer = (settings: Omit<NonNullable<Parameters<typeof build>[0]>, "books"> = {}) => build({ books, ...settings });
+type Settings = NonNullable<Parameters<typeof build>[0]>;
+const mock: Settings["choose"] = () => ({ provider: mockProvider(), model: "演示数据" });
+/** 默认不联网，回答取自 fixtures */
+const buildServer = (settings: Omit<Settings, "books"> = { choose: mock }) => build({ books, ...settings });
 
 const fixture = new URL("../fixtures/潮汐钟.txt", import.meta.url);
 const chapters = openManuscript("潮汐钟.txt", readFileSync(fixture));
-const demo = { chapters, asked: [], service: { service: "demo" }, agreedTo: "本机（演示数据）" };
-const real = { ...demo, service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
+const demo = { chapters, asked: [], service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
+const real = { ...demo, agreedTo: "某家（api.example.com）" };
 
 const get = (server: ReturnType<typeof build>, url: string) => server.inject({ url, headers: { host: "127.0.0.1:5210" } });
 const post = (server: ReturnType<typeof build>, url: string, payload: object, headers = {}) =>
@@ -74,6 +77,11 @@ describe("本机服务", () => {
     expect(sent()).toBe(0);
   });
 
+  test("没有假装读过稿子的服务商可选", async () => {
+    const server = buildServer({ choose: (options) => chooseService(options, {}) });
+    expect((await post(server, "/api/services/check", { service: "demo" })).statusCode).toBe(400);
+  });
+
   test("没有密钥时说明要设置什么", async () => {
     const server = buildServer({ choose: (options) => chooseService(options, {}) });
     const response = await post(server, "/api/services/check", { service: "deepseek" });
@@ -128,7 +136,7 @@ describe("本机服务", () => {
 });
 
 describe("书和故事资料", () => {
-  const demoAi = { service: { service: "demo" }, agreedTo: "本机（演示数据）" };
+  const demoAi = { service: { service: "deepseek" }, agreedTo: "本机（演示数据）" };
   const realAi = { service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
   const path = `/api/books/${encodeURIComponent("潮汐钟")}`;
   const open = (server: ReturnType<typeof build>) => post(server, "/api/books", { name: "潮汐钟", chapters });

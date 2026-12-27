@@ -5,19 +5,19 @@ import { buildGapRequest } from "../ai/prompts.ts";
 import { chooseService } from "../ai/services.ts";
 import { MAX_MANUSCRIPT_CHARS } from "../config.ts";
 import { UsageError } from "../errors.ts";
-import { openManuscript } from "../manuscript.ts";
+import { openFile } from "../manuscript.ts";
 import { type Chapter, countChars } from "../text.ts";
 import { formatProbe, oneLine, runProbe } from "./probe.ts";
 import { confirmSend, readOptions, runCommand } from "./terminal.ts";
 
-function readChapters(file: string): Chapter[] {
+function readChapters(file: string): Promise<Chapter[]> {
   let content: Buffer;
   try {
     content = readFileSync(file);
   } catch {
     throw new UsageError(`找不到或打不开这个文件：${file}`);
   }
-  return openManuscript(basename(file), content);
+  return openFile(basename(file), content);
 }
 
 const total = (chapters: Chapter[]) => chapters.reduce((sum, c) => sum + countChars(c.text), 0);
@@ -25,7 +25,7 @@ const titles = (chapters: Chapter[]) => chapters.map((c) => oneLine(c.title)).jo
 
 await runCommand(async () => {
   const { files, mock, yes, chosen } = readOptions("npm run probe -- 稿子.txt", 1);
-  const chapters = readChapters(files[0]!);
+  const chapters = await readChapters(files[0]!);
   console.log(`读到 ${chapters.length} 章，共 ${total(chapters)} 字：${titles(chapters)}`);
 
   const { skipped } = buildGapRequest(chapters);

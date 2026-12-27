@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { countChars, decodeText, isChapterTitle, splitChapters } from "../src/text.ts";
+import { countChars, decodeText, isChapterTitle, joinChapters, lastSentence, splitChapters } from "../src/text.ts";
 
 const fixture = readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url));
 
@@ -76,4 +76,31 @@ describe("分章", () => {
 
 test("字数不算空白", () => {
   expect(countChars("　　她 走了。\n")).toBe(4);
+});
+
+describe("上次写到的那一句", () => {
+  test.each([
+    ["　　海面很平。他数着灯，数到第七盏时风停了。\n", "他数着灯，数到第七盏时风停了。"],
+    ["　　“谁的信？”他问。\n　　“广告。”", "“广告。”"],
+    ["　　她站在门口没有动。走。", "她站在门口没有动。走。"],
+    ["　　写到一半，还没有句号", "写到一半，还没有句号"],
+    ["　　她说：“你先走。我随后就来。”\n\n　　", "她说：“你先走。我随后就来。”"],
+    [" \n　　\n", ""],
+  ])("%j", (text, expected) => expect(lastSentence(text)).toBe(expected));
+
+  test("太长的只留结尾", () => {
+    const sentence = lastSentence(`　　${"走，".repeat(60)}停了。`);
+    expect(sentence).toMatch(/^……/);
+    expect(sentence).toMatch(/停了。$/);
+    expect(sentence.length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe("并到上一章", () => {
+  const [a, b] = [{ id: "c1", title: "一", text: "甲。\n" }, { id: "c2", title: "二", text: "　　乙。" }];
+  test("章名留作一行正文", () => expect(joinChapters(a, b)).toEqual({ id: "c1", title: "一", text: "甲。\n\n二\n　　乙。" }));
+  test("空的一章不留空行", () => {
+    expect(joinChapters({ ...a, text: "" }, b).text).toBe("二\n　　乙。");
+    expect(joinChapters(a, { ...b, title: "", text: "" }).text).toBe("甲。");
+  });
 });

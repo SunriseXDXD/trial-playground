@@ -23,7 +23,7 @@ import {
   toNames,
 } from "./story.ts";
 import { archive, type Archive, chaptersAt, hashOf, isBook, listArchives, readChapters, readData, writeChapters, writeData } from "./store.ts";
-import { type Chapter, countChars } from "./text.ts";
+import { type Chapter, countChars, lastSentence } from "./text.ts";
 
 /** 页面看到的一本书 */
 export type BookView = {
@@ -43,9 +43,11 @@ export type BookView = {
   /** 这一次操作调用了几次 AI */
   calls: number;
 };
-export type BookSummary = { id: string; chapters: number; savedAt: string };
+/** tail：写到的最后一句 */
+export type BookSummary = { id: string; chapters: number; savedAt: string; tail: string };
 export type EditAction = { action: "adopt"; text: string } | { action: "keep" } | { action: "undo" };
-export type OpenMode = "ask" | "update" | "copy";
+/** look：只看看是不是新书，不写入。ask：内容不一样时先问作者 */
+export type OpenMode = "look" | "ask" | "update" | "copy";
 
 const ExtractFile: z.ZodType<Extract> = z.object({
   happened: z.string(),
@@ -286,9 +288,10 @@ export function openLibrary(root: string) {
       const ids = fs.readdirSync(root).filter((id) => isBook(join(root, id)));
       const books = await Promise.all(
         ids.map(async (id) => {
-          const order = JSON.parse(fs.readFileSync(join(root, id, "manuscript/order.json"), "utf8")) as string[];
+          const chapters = readChapters(join(root, id));
           const [latest] = await listArchives(join(root, id), 1);
-          return { id, chapters: order.length, savedAt: latest!.at };
+          const written = chapters.findLast((c) => c.text.trim() !== "");
+          return { id, chapters: chapters.length, savedAt: latest!.at, tail: lastSentence(written?.text ?? "") };
         }),
       );
       return books.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
@@ -303,9 +306,10 @@ export function openLibrary(root: string) {
         if (fs.existsSync(join(root, id))) {
           const book = join(root, id);
           const old = isBook(book) ? readChapters(book) : [];
-          const plain = (all: Chapter[]) => JSON.stringify(all.map((c) => [c.title, c.text]));
+          // 分章的方式和空行不同不要紧，字都一样就是同一份
+          const plain = (all: Chapter[]) => all.map((c) => c.title + c.text).join("").replace(/\s/g, "");
           if (plain(old) === plain(chapters)) return { id, state: "same" };
-          if (mode === "ask" && old.length > 0) return { id, state: "different" };
+          if ((mode === "ask" || mode === "look") && old.length > 0) return { id, state: "different" };
           if (mode === "update" && old.length > 0) {
             await archive(book, "改动之前");
             // 标题一样的还是同一章，它的资料和修改才对得上
@@ -322,6 +326,7 @@ export function openLibrary(root: string) {
           const base = id;
           for (let n = 2; fs.existsSync(join(root, id)); n++) id = `${base}（${n}）`;
         }
+        if (mode === "look") return { id, state: "new" };
         writeChapters(join(root, id), chapters);
         await archive(join(root, id), "打开稿子");
         return { id, state: "new" };

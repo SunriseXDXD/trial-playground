@@ -5,7 +5,6 @@ import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { z } from "zod";
 import { AiError, type Provider } from "../ai/complete.ts";
-import { mockProvider } from "../ai/mock.ts";
 import { chooseService, listServices, type Purpose, type ServiceOptions } from "../ai/services.ts";
 import { openLibrary } from "../book.ts";
 import { UsageError } from "../errors.ts";
@@ -33,7 +32,7 @@ const WithAi = z.object({
 /** chapters：从开头到当前章，最后一章是当前章 */
 const FindQuestions = WithAi.extend({ chapters: Chapters, asked: z.array(z.string()) });
 const WithChapter = WithAi.extend({ chapterId: z.string() });
-const OpenBook = z.object({ name: z.string(), chapters: Chapters, mode: z.enum(["ask", "update", "copy"]).optional() });
+const OpenBook = z.object({ name: z.string(), chapters: Chapters, mode: z.enum(["look", "ask", "update", "copy"]).optional() });
 const SettleEdit = z.object({ editId: z.string() }).and(
   z.discriminatedUnion("action", [
     z.object({ action: z.literal("adopt"), text: z.string().max(10_000) }),
@@ -56,11 +55,9 @@ export function buildServer({
 }: Settings = {}) {
   const server = Fastify({ bodyLimit: 20 * 1024 * 1024 });
   const library = openLibrary(books);
-  const pick: Choose = (options, purpose) =>
-    options.service === "demo" ? { provider: mockProvider(), model: "演示数据" } : choose(options, purpose);
   /** 作者同意过，才拿得到能发送稿子的服务商 */
   const agreed = ({ service, agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
-    const { provider } = pick(service, purpose);
+    const { provider } = choose(service, purpose);
     if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}，还没有得到你的同意，什么都没有发送。`);
     return provider;
   };
@@ -95,7 +92,7 @@ export function buildServer({
 
   server.post("/api/services/check", async (request) => {
     const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "read"]).optional() }).parse(request.body);
-    const { provider, model } = pick(choice, purpose ?? "think");
+    const { provider, model } = choose(choice, purpose ?? "think");
     return { destination: provider.destination, model };
   });
 

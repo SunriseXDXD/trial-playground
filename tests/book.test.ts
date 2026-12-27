@@ -7,6 +7,7 @@ import { mockProvider } from "../src/ai/mock.ts";
 import { openLibrary } from "../src/book.ts";
 import { openManuscript } from "../src/manuscript.ts";
 import type { Change } from "../src/story.ts";
+import type { Chapter } from "../src/text.ts";
 
 const chapters = openManuscript("潮汐钟.txt", readFileSync(new URL("../fixtures/潮汐钟.txt", import.meta.url)));
 const toRight: Change = {
@@ -41,7 +42,7 @@ describe("存稿子", () => {
     const { id } = await library.create("潮汐钟", chapters);
     expect((await library.view(id)).chapters).toEqual(chapters);
     expect(readFileSync(join(root, "潮汐钟/manuscript/chapters/c1.md"), "utf8")).toMatch(/^# 第一章 信\n　　邮差走后/);
-    expect(await library.list()).toMatchObject([{ id: "潮汐钟", chapters: 3 }]);
+    expect(await library.list()).toMatchObject([{ id: "潮汐钟", chapters: 3, tail: "走出考场时雨停了，码头上有人在卖蛏子，她买了一斤，想着阿照爱吃。" }]);
   });
 
   test("书名里有文件夹不能用的字，也能存", async () => {
@@ -64,9 +65,22 @@ describe("存稿子", () => {
     expect(await library.create("潮汐钟", changed)).toEqual({ id, state: "different" });
     expect(await textOf(id, "c2")).toBe(chapters[1]!.text);
 
+    expect(await library.create("潮汐钟", changed, "look")).toEqual({ id, state: "different" });
     expect(await library.create("潮汐钟", changed, "copy")).toEqual({ id: "潮汐钟（2）", state: "new" });
     expect(await library.create("潮汐钟", changed, "update")).toEqual({ id, state: "updated" });
     expect(await textOf(id, "c2")).toBe("　　没有台风。");
+  });
+
+  test("只看看的时候，什么都不写", async () => {
+    expect(await library.create("新书", chapters, "look")).toEqual({ id: "新书", state: "new" });
+    expect(await library.list()).toEqual([]);
+  });
+
+  test("分章的方式不同，字都一样，算同一份稿子", async () => {
+    const [first, second, third] = chapters as [Chapter, Chapter, Chapter];
+    const joined = { ...first, text: `${first.text}\n\n${second.title}\n${second.text}` };
+    const { id } = await library.create("书", [joined, third]);
+    expect(await library.create("书", chapters)).toEqual({ id, state: "same" });
   });
 
   test("更新稿子时，标题一样的还是同一章；旧的内容找得回来", async () => {
