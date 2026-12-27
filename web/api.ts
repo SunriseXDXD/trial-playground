@@ -1,8 +1,13 @@
-import type { ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
+import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
+import type { BookSummary, BookView, EditAction, OpenMode } from "../src/book.ts";
 import type { CheckedQuestion } from "../src/questions.ts";
+import type { Archive } from "../src/store.ts";
+import type { Change } from "../src/story.ts";
 import type { Chapter } from "../src/text.ts";
 
 export type Found = { questions: CheckedQuestion[]; droppedNote: string; model: string; calls: number; tokens: number };
+/** 用哪家 AI，以及作者同意发到哪里 */
+export type Ai = { service: ServiceOptions; agreedTo: string };
 
 async function call<T>(path: string, body?: object): Promise<T> {
   const init = body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
@@ -16,6 +21,24 @@ async function call<T>(path: string, body?: object): Promise<T> {
 
 export const listServices = () => call<{ services: ServiceInfo[] }>("/services");
 /** 只问清楚会发给谁，不发送稿子 */
-export const checkService = (service: ServiceOptions) => call<{ destination: string; model: string }>("/services/check", service);
-export const findQuestions = (request: { chapters: Chapter[]; asked: string[]; service: ServiceOptions; agreedTo: string }) =>
-  call<Found>("/questions", request);
+export const checkService = (service: ServiceOptions, purpose: Purpose) =>
+  call<{ destination: string; model: string }>("/services/check", { ...service, purpose });
+export const findQuestions = (request: { chapters: Chapter[]; asked: string[] } & Ai) => call<Found>("/questions", request);
+
+export const listBooks = () => call<{ folder: string; books: BookSummary[] }>("/books");
+export const createBook = (name: string, chapters: Chapter[], mode?: OpenMode) =>
+  call<{ id: string; state: "new" | "same" | "different" | "updated" }>("/books", { name, chapters, mode });
+
+/** 对一本书做一件事，拿回它最新的样子 */
+const on = (id: string, action: string, body?: object) => call<BookView>(`/books/${encodeURIComponent(id)}${action}`, body);
+export const viewBook = (id: string) => on(id, "");
+export const readChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/read", { chapterId, ...ai });
+export const mergeStory = (id: string, ai: Ai) => on(id, "/merge", ai);
+export const reviseChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/revise", { chapterId, ...ai });
+export const correctStory = (id: string, change: Change) => on(id, "/corrections", change);
+export const dismissChange = (id: string, correctionId: string) => on(id, "/dismiss", { correctionId });
+export const settleEdit = (id: string, editId: string, decision: EditAction) => on(id, "/edits", { editId, ...decision });
+export const adoptAll = (id: string, correctionId: string) => on(id, "/edits/all", { correctionId });
+export const restoreArchive = (id: string, archiveId: string) => on(id, "/restore", { archiveId });
+export const listArchives = (id: string) => call<{ archives: Archive[] }>(`/books/${encodeURIComponent(id)}/archives`);
+export const exportUrl = (id: string) => `/api/books/${encodeURIComponent(id)}/export`;

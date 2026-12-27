@@ -13,7 +13,7 @@ type Box = { left: number; top: number; width: number; height: number };
 
 const PAD = { x: 18, y: 10 };
 
-/** 正文。只能看，不会改动稿子 */
+/** 正文。这里只能看；要改，在故事资料里一处一处地采用 */
 export function Manuscript({ chapter, marks, focus }: Props) {
   const page = useRef<HTMLElement>(null);
   const [box, setBox] = useState<Box | null>(null);

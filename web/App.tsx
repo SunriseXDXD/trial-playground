@@ -1,87 +1,77 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import sampleText from "../fixtures/潮汐钟.txt?raw";
-import type { ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import { fitChapters, openManuscript } from "../src/manuscript.ts";
-import { type Chapter, countChars } from "../src/text.ts";
-import { checkService, findQuestions, listServices } from "./api.ts";
-import { Consent, type Destination } from "./Consent.tsx";
-import { Glass, Marble } from "./glass.tsx";
-import { type AskedQuestion, type Focus, Guide, type Status } from "./Guide.tsx";
-import { Manuscript } from "./Manuscript.tsx";
+import type { ServiceInfo } from "../src/ai/services.ts";
+import type { BookSummary, BookView, OpenMode } from "../src/book.ts";
+import { openManuscript } from "../src/manuscript.ts";
+import type { Chapter } from "../src/text.ts";
+import * as api from "./api.ts";
+import { Desk } from "./Desk.tsx";
+import { Conflict } from "./dialogs.tsx";
 import { useStored } from "./stored.ts";
 import { Welcome } from "./Welcome.tsx";
 
-type Book = { name: string; sample: boolean; chapters: Chapter[] };
-/** 打开着的稿子和已经问到的问题。只留在这个标签页里，刷新不丢，关掉就清除 */
-type Work = {
-  book: Book;
-  /** 正在看的章节 */
-  currentId: string;
-  /** 找问题时读到哪一章为止。点出处只是翻过去看一眼，不改变它 */
-  readToId: string;
-  questions: AskedQuestion[];
-  droppedNote: string;
-  calls: number;
-};
-
-const IDLE: Status = { kind: "idle", text: "" };
+const SAMPLE = { name: "潮汐钟.txt", content: new TextEncoder().encode(sampleText) };
+const titlesOf = (chapters: Chapter[]) => chapters.map((c) => c.title).join("\n");
+const sampleTitles = titlesOf(openManuscript(SAMPLE.name, SAMPLE.content));
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** 这次会发哪几章，说给作者听 */
-function describeScope(chapters: Chapter[]): { text: string; tooLong: boolean } {
-  try {
-    const { sent, skipped, count } = fitChapters(chapters);
-    const [first, last] = [sent[0]!, sent.at(-1)!];
-    const range = first === last ? `「${last.title}」` : `「${first.title}」到「${last.title}」`;
-    const more = skipped.length > 0 ? "更早的章节放不下，这次不读。" : "";
-    return { text: `${range}，共 ${count} 字${more && "。"}${more}`, tooLong: false };
-  } catch (error) {
-    return { text: messageOf(error), tooLong: true };
-  }
-}
-
-/** 章名里真正有意思的部分，用作背景的大字：“第三章 考试”取“考试” */
-function backdropOf(title: string): string {
-  const match = title.match(/^\s*第(\S+?)[章回节][\s：:、.．]*(.*)$/);
-  return (match ? match[2] || match[1]! : title).trim();
-}
-
+/** 决定现在看的是书架，还是某一本书 */
 export function App() {
-  const [work, setWork] = useStored<Work | null>(sessionStorage, "work", null);
+  const [bookId, setBookId] = useStored<string | null>(sessionStorage, "book", null);
   const [theme, setTheme] = useStored(localStorage, "theme", "night");
-  const [guideOpen, setGuideOpen] = useStored(localStorage, "guide", true);
-  const [choice, setChoice] = useStored<ServiceOptions>(sessionStorage, "service", { service: "claude" });
+  const [view, setView] = useState<BookView | null>(null);
+  const [first, setFirst] = useState(false);
   const [services, setServices] = useState<ServiceInfo[]>([]);
-  const [status, setStatus] = useState(IDLE);
-  const [focus, setFocus] = useState<Focus | null>(null);
-  const [agreed, setAgreed] = useState<string[]>([]);
-  const [asking, setAsking] = useState<Destination | null>(null);
+  const [shelf, setShelf] = useState<{ folder: string; books: BookSummary[] } | null>(null);
+  const [conflict, setConflict] = useState<{ name: string; id: string; chapters: Chapter[] } | null>(null);
+  const [problem, setProblem] = useState("");
+  const busy = useRef(false);
+
+  const attempt = async (work: () => Promise<void>) => {
+    try {
+      setProblem("");
+      await work();
+    } catch (error) {
+      setProblem(messageOf(error));
+    }
+  };
+  const showShelf = () => {
+    setView(null);
+    setBookId(null);
+    return attempt(async () => setShelf(await api.listBooks()));
+  };
+  /** 打开书架上的一本。从来没整理过的，马上整理 */
+  const enter = async (id: string) => {
+    const opened = await api.viewBook(id);
+    setFirst(opened.story.unread.length === opened.chapters.length && opened.story.characters.length === 0);
+    setBookId(id);
+    setView(opened);
+  };
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   useEffect(() => {
-    listServices().then(
-      ({ services }) => setServices(services),
-      (error) => setStatus({ kind: "problem", text: messageOf(error) }),
-    );
+    attempt(async () => setServices((await api.listServices()).services));
+    if (bookId === null) showShelf();
+    // 刷新页面：回到刚才那本，不重复问要不要整理
+    else
+      api.viewBook(bookId).then(setView, async (error) => {
+        await showShelf();
+        setProblem(messageOf(error));
+      });
   }, []);
 
-  const start = (name: string, content: Uint8Array, sample: boolean) => {
-    try {
-      const chapters = openManuscript(name, content);
-      const book = { name: name.replace(/\.[^.]*$/, ""), sample, chapters };
-      const last = chapters.at(-1)!.id;
-      setWork({ book, currentId: last, readToId: last, questions: [], droppedNote: "", calls: 0 });
-      setFocus(null);
-      setStatus(IDLE);
-      if (sample) setChoice({ service: "demo" });
-      else if (choice.service === "demo") setChoice({ service: "claude" });
-    } catch (error) {
-      setStatus({ kind: "problem", text: messageOf(error) });
-    }
-  };
-  const open = async (file: File) => start(file.name, new Uint8Array(await file.arrayBuffer()), false);
+  const openAs = (name: string, chapters: Chapter[], mode?: OpenMode) =>
+    attempt(async () => {
+      setConflict(null);
+      const { id, state } = await api.createBook(name, chapters, mode);
+      if (state === "different") setConflict({ name, id, chapters });
+      else await enter(id);
+    });
+  const open = (file: { name: string; content: Uint8Array }) =>
+    attempt(async () => openAs(file.name.replace(/\.[^.]*$/, ""), openManuscript(file.name, file.content)));
+  const openFile = async (file: File) => open({ name: file.name, content: new Uint8Array(await file.arrayBuffer()) });
 
   // 整个页面都能接住拖进来的文件；不拦的话，浏览器会离开这个页面去显示那个文件
   useEffect(() => {
@@ -89,7 +79,7 @@ export function App() {
     const drop = (event: DragEvent) => {
       event.preventDefault();
       const file = event.dataTransfer?.files[0];
-      if (file && status.kind !== "finding") open(file);
+      if (file && !busy.current) openFile(file);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("drop", drop);
@@ -99,180 +89,38 @@ export function App() {
     };
   });
 
-  const chapters = work?.book.chapters;
-  const currentId = work?.currentId;
-  const readToId = work?.readToId;
-  const upToHere = useMemo(() => chapters?.slice(0, chapters.findIndex((c) => c.id === readToId) + 1) ?? [], [chapters, readToId]);
-  const scope = useMemo(() => (upToHere.length > 0 ? describeScope(upToHere) : null), [upToHere]);
-  const marks = useMemo(
-    () =>
-      (work?.questions ?? []).flatMap(({ marble, quotes }) =>
-        marble === null ? [] : quotes.filter((q) => q.chapterId === currentId).map(({ start, end }) => ({ start, end, marble })),
-      ),
-    [work?.questions, currentId],
-  );
-  const focusId = focus?.question;
-  const focused = useMemo(() => {
-    const question = work?.questions.find((q) => q.question === focusId);
-    const quote = focus && question?.quotes[focus.quote];
-    if (!quote || quote.chapterId !== currentId) return null;
-    return { start: quote.start, end: quote.end, marble: question!.marble, at: focus.at };
-  }, [work?.questions, focus, focusId, currentId]);
-
-  if (!work || !scope)
-    return (
-      <Welcome
-        onOpen={open}
-        onSample={() => start("潮汐钟.txt", new TextEncoder().encode(sampleText), true)}
-        problem={status.kind === "problem" ? status.text : ""}
-      />
-    );
-
-  const { book, questions } = work;
-  const current = book.chapters.find((c) => c.id === currentId)!;
-  const finding = status.kind === "finding";
-
-  const send = async (destination: string) => {
-    setAsking(null);
-    setStatus({ kind: "finding", text: choice.service === "demo" ? "正在取演示数据" : "正在读稿子，通常要等一两分钟。你可以继续看正文。" });
-    try {
-      const { sent } = fitChapters(upToHere);
-      const asked = questions.map((q) => q.question);
-      const found = await findQuestions({ chapters: sent, asked, service: choice, agreedTo: destination });
-      const none = choice.service === "demo" ? "演示数据里没有更多问题了。想让 AI 真的读稿子，请在上面换一家服务商。" : "这一章暂时没找到好问题。换一章试试。";
-      setWork((w) => {
-        const calls = w!.calls + (choice.service === "demo" ? 0 : found.calls);
-        const { droppedNote } = found;
-        if (found.questions.length === 0) return { ...w!, calls, droppedNote };
-        const old = w!.questions.map((q) => ({ ...q, marble: null }));
-        return { ...w!, calls, droppedNote, questions: [...found.questions.map((q, i) => ({ ...q, marble: i })), ...old] };
-      });
-      const count = found.questions.length;
-      setStatus({ kind: "note", text: count === 0 ? none : `找到 ${count} 个问题。点出处，可以看它在稿子里的位置。` });
-    } catch (error) {
-      setStatus({ kind: "problem", text: messageOf(error) });
-    }
-  };
-
-  const find = async () => {
-    setStatus(IDLE);
-    if (!choice.service && !(choice.baseURL?.trim() && choice.model?.trim()))
-      return setStatus({ kind: "problem", text: "请先填好地址和模型名称。" });
-    try {
-      const target = await checkService(choice);
-      if (choice.service === "demo" || agreed.includes(target.destination)) await send(target.destination);
-      else setAsking(target);
-    } catch (error) {
-      setStatus({ kind: "problem", text: messageOf(error) });
-    }
-  };
-
-  const jump = (question: string, quote: number) => {
-    const target = questions.find((q) => q.question === question)!.quotes[quote]!;
-    setWork({ ...work, currentId: target.chapterId });
-    setFocus({ question, quote, at: Date.now() });
-  };
-  const skip = (question: string) => {
-    setWork({ ...work, questions: questions.map((q) => (q.question === question ? { ...q, marble: null } : q)) });
-    if (focus?.question === question) setFocus(null);
-  };
-  const glyphs = backdropOf(current.title);
-
+  const sample = view !== null && titlesOf(view.chapters) === sampleTitles;
   return (
-    <div className="desk" data-guide={guideOpen}>
-      <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as React.CSSProperties}>
-        {glyphs}
-      </div>
-
-      <Manuscript key={book.name} chapter={current} marks={marks} focus={focused} />
-
-      <Glass className="panel shelf" role="navigation" aria-label="章节">
-        <div className="scroll">
-          <header>
-            <h2>{book.name}</h2>
-          </header>
-          <ol>
-            {book.chapters.map((chapter) => {
-              const here = questions.filter((q) => q.marble !== null && q.quotes.some((quote) => quote.chapterId === chapter.id));
-              return (
-                <li key={chapter.id}>
-                  <button
-                    type="button"
-                    aria-current={chapter.id === currentId || undefined}
-                    onClick={() => {
-                      setFocus(null);
-                      setWork({ ...work, currentId: chapter.id, readToId: chapter.id });
-                    }}
-                  >
-                    <span>{chapter.title}</span>
-                    {here.length > 0 && (
-                      <span className="spots" title="这一章有问题的出处">
-                        {here.map((q) => (
-                          <Marble key={q.question} marble={q.marble} />
-                        ))}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-        <footer>
-          <button type="button" className="quiet" disabled={finding} onClick={() => setWork(null)}>
-            换一份稿子
-          </button>
-          <button type="button" className="quiet" onClick={() => setTheme(theme === "night" ? "day" : "night")}>
-            {theme === "night" ? "日间" : "夜间"}
-          </button>
-        </footer>
-      </Glass>
-
-      {guideOpen ? (
-        <Guide
-          chapters={book.chapters}
-          questions={questions}
-          focus={focus}
-          scope={{ ...scope, text: scope.tooLong ? scope.text : `会读${scope.text}${scope.text.endsWith("。") ? "" : "。"}` }}
-          status={status}
-          droppedNote={work.droppedNote}
-          services={services}
-          choice={choice}
-          sample={book.sample}
-          onChoose={setChoice}
-          onFind={find}
-          onFocus={jump}
-          onSkip={skip}
-          onClose={() => setGuideOpen(false)}
+    <>
+      {view ? (
+        <Desk
+          key={`${view.id}:${sample}`}
+          {...{ view, first, sample, services, theme, problem, busy }}
+          // 几件事同时进行时，只留最新的那份；已经换了一本书就不理会
+          onView={(next) => setView((old) => (old?.id === next.id && old.version < next.version ? next : old))}
+          onFirstDone={() => setFirst(false)}
+          onTheme={() => setTheme(theme === "night" ? "day" : "night")}
+          onLeave={showShelf}
         />
       ) : (
-        <button type="button" className="glass reopen" onClick={() => setGuideOpen(true)}>
-          引导
-        </button>
+        bookId === null && (
+          <Welcome shelf={shelf} problem={problem} onOpen={openFile} onSample={() => open(SAMPLE)} onBook={(id) => attempt(() => enter(id))} />
+        )
       )}
-
-      <Glass className="tally" bezel={18} strength={60} frost={6}>
-        <span>
-          {book.chapters.length} 章，{book.chapters.reduce((sum, c) => sum + countChars(c.text), 0)} 字
-        </span>
-        <span>只读，不会改动稿子</span>
-        {work.calls > 0 && <span>AI 已调用 {work.calls} 次</span>}
-      </Glass>
-
-      {asking && (
-        <Consent
-          {...asking}
-          scope={scope.text.replace(/。.*$/, "")}
-          onAgree={() => {
-            setAgreed([...agreed, asking.destination]);
-            send(asking.destination);
-          }}
-          onRefuse={() => {
-            setAsking(null);
-            setStatus({ kind: "note", text: "没有同意，什么都没有发送。" });
-          }}
+      {conflict && (
+        <Conflict
+          bookName={conflict.id}
+          onUpdate={() => openAs(conflict.name, conflict.chapters, "update")}
+          onCopy={() => openAs(conflict.name, conflict.chapters, "copy")}
+          onKeep={() =>
+            attempt(async () => {
+              setConflict(null);
+              await enter(conflict.id);
+            })
+          }
+          onClose={() => setConflict(null)}
         />
       )}
-    </div>
+    </>
   );
 }
