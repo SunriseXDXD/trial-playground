@@ -49,6 +49,8 @@ export const SAME_PARAGRAPH = 0.3;
 export const MAIN = "main";
 export const MAX_BRANCH_NAME = 40;
 export const ARCHIVE_EVERY = 10 * 60_000; // 连续写作多久自动存档一次，毫秒
+export const LOG_EVERY = 60_000; // 使用记录里，一直写的时候多久记一次，毫秒
+export const START_WITHIN = 10 * 60_000; // 看到问题后多久之内写了字，算是动笔了，毫秒
 
 /** 用 Claude 时的默认模型。其他服务商的默认模型在 ai/services.ts */
 export const DEFAULT_MODEL = "claude-opus-5-6";

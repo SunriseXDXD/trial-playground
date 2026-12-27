@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { type Changed, changedSince, type Choice, planAdoption, settle, type Step, type Versions } from "./adopt.ts";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
 import { buildImpactRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
 import {
   ARCHIVE_EVERY,
+  LOG_EVERY,
   MAIN,
   MAX_ANSWER_CHARS,
   MAX_BRANCH_NAME,
@@ -20,6 +22,7 @@ import { countWords, writtenChars } from "./diff.ts";
 import { NotYetError, UsageError } from "./errors.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
 import { chaptersAfter, checkImpact, describeSteps, Impact, type ImpactNote } from "./impact.ts";
+import { readUsage, record, summarize, type UsageEvent } from "./log.ts";
 import { pushAnswer } from "./push.ts";
 import { checkQuote } from "./quotes.ts";
 import { type DropReason, findQuestions } from "./questions.ts";
@@ -266,8 +269,48 @@ function needsMerge({ extracts, names }: Pick<State, "extracts" | "names">): boo
 const remaining = (correction: Correction, { story, chapters }: State) =>
   correction.review === "pending" ? candidateChapters(correction, story, chapters).filter((id) => !correction.checked.includes(id)) : [];
 
-/** 存在本机的书。同一时间只做一件会改动文件的事 */
-export function openLibrary(root: string) {
+/** 作者填的文件夹位置。从别处复制来的，前后可能带着引号 */
+function parseFolder(input: string): string {
+  const text = input.trim().replace(/^(["'])(.*)\1$/, "$2").replace(/^~(?=$|[\\/])/, homedir());
+  if (!isAbsolute(text)) throw new UsageError(`请写完整的位置，例如 ${process.platform === "win32" ? "D:\\小说" : "/Users/你的名字/小说"}。`);
+  return resolve(text);
+}
+
+/**
+ * 存在本机的书。同一时间只做一件会改动文件的事。
+ * settled：作者选定过这个位置。这时文件夹不见了，多半是硬盘没插好，不能当成一本书都没有
+ */
+export function openLibrary(root: string, { settled = false } = {}) {
+  const needRoot = () => {
+    if (settled && !fs.existsSync(root))
+      throw new UsageError(`找不到放书的文件夹：${root}。如果它在 U 盘或移动硬盘上，请先插好，再刷新页面；也可以在「设置」里换一个位置。`);
+  };
+  // 点开头的是复制到一半的
+  const bookIds = () => (fs.existsSync(root) ? fs.readdirSync(root).filter((id) => !id.startsWith(".") && isBook(join(root, id))) : []);
+
+  /** 刚写的、还没记进使用记录的一条。一直写的时候每分钟才记一次，最后写到多少要补上 */
+  let waiting: { book: string; event: UsageEvent; at: string } | null = null;
+  let wrote: { book: string; branch: string; at: number } | null = null;
+  function catchUp(): void {
+    if (waiting) record(waiting.book, waiting.event, waiting.at);
+    waiting = null;
+  }
+  function note(book: string, event: UsageEvent): void {
+    catchUp();
+    wrote = null;
+    record(book, event);
+  }
+  function noteWriting(book: string, event: UsageEvent & { type: "wrote" }): void {
+    if (waiting && (waiting.book !== book || wrote?.branch !== event.branch)) catchUp();
+    if (wrote?.book === book && wrote.branch === event.branch && Date.now() - wrote.at < LOG_EVERY) {
+      waiting = { book, event, at: new Date().toISOString() };
+      return;
+    }
+    waiting = null;
+    wrote = { book, branch: event.branch, at: Date.now() };
+    record(book, event);
+  }
+
   let last: Promise<unknown> = Promise.resolve();
   let version = 0;
   function exclusive<T>(work: () => Promise<T>): Promise<T> {
@@ -620,13 +663,71 @@ export function openLibrary(root: string) {
   const callsOf = (replies: AiReply[]) => replies.length;
 
   return {
-    root,
+    get root() {
+      return root;
+    },
+
+    /**
+     * 换一个地方放书。bring：把现在的书复制过去。原来的那份留着不动。返回带过去几本。
+     * remember：把新位置记到设置里。没记成就不换，免得下次启动又回到原来的地方
+     */
+    relocate: (where: string, bring: boolean, remember: (folder: string) => void = () => {}): Promise<number> =>
+      exclusive(async () => {
+        if (bring) needRoot();
+        const folder = parseFolder(where);
+        const inside = relative(root, folder);
+        if (inside === "") throw new UsageError("书已经放在这里了。");
+        if (!inside.startsWith("..") && !isAbsolute(inside)) throw new UsageError("新的位置不能在现在这个文件夹里面。");
+        try {
+          fs.mkdirSync(folder, { recursive: true });
+          const probe = join(folder, `.${randomUUID()}`);
+          fs.writeFileSync(probe, "");
+          fs.rmSync(probe);
+        } catch (cause) {
+          throw new UsageError(`这个位置写不进去：${folder}。请换一个。`, { cause });
+        }
+        const ids = bring ? bookIds() : [];
+        const clash = ids.filter((id) => fs.existsSync(join(folder, id)));
+        if (clash.length > 0) throw new UsageError(`那里已经有${clash.map((id) => `《${id}》`).join("")}了，没有搬，免得盖掉。请换一个空的文件夹。`);
+        const copied: string[] = [];
+        const undo = () => copied.forEach((path) => fs.rmSync(path, { recursive: true, force: true })); // 只清掉刚刚复制过去的
+        try {
+          for (const id of ids) {
+            // 先复制成临时的名字，复制完整了才算一本书
+            const temporary = join(folder, `.${id}.${process.pid}.tmp`);
+            copied.push(temporary);
+            await fs.promises.cp(join(root, id), temporary, { recursive: true, preserveTimestamps: true });
+            fs.renameSync(temporary, join(folder, id));
+            copied.push(join(folder, id));
+          }
+        } catch (cause) {
+          undo();
+          throw new UsageError("没有复制完，可能是那里放不下了。书还在原来的位置，什么都没有变。", { cause });
+        }
+        try {
+          remember(folder);
+        } catch (error) {
+          undo();
+          throw error;
+        }
+        catchUp();
+        [root, settled, base] = [folder, true, null];
+        return ids.length;
+      }),
+
+    /** 导出使用记录。第一行是算好的三个数，后面一行一件事；书名换成编号 */
+    usage: (): Promise<string> =>
+      exclusive(async () => {
+        catchUp();
+        const books = bookIds().map((id) => readUsage(join(root, id)));
+        const lines = [{ type: "summary", ...summarize(books) }, ...books.flatMap((events, i) => events.map((e) => ({ book: i + 1, ...e })))];
+        return lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+      }),
 
     async list(): Promise<BookSummary[]> {
-      if (!fs.existsSync(root)) return [];
-      const ids = fs.readdirSync(root).filter((id) => isBook(join(root, id)));
+      needRoot();
       const books = await Promise.all(
-        ids.map(async (id) => {
+        bookIds().map(async (id) => {
           const chapters = readChapters(join(root, id));
           const written = chapters.findLast((c) => c.text.trim() !== "");
           return { id, chapters: chapters.length, savedAt: savedAt(join(root, id)), tail: lastSentence(written?.text ?? "") };
@@ -643,6 +744,7 @@ export function openLibrary(root: string) {
         const state = await open(id);
         stay(state, branch);
         const old = new Map(state.chapters.map((c) => [c.id, c]));
+        const changed = written.some((c) => old.get(c.id) && fingerprint(c) !== fingerprint(old.get(c.id)!));
         if (written.some((c) => !old.has(c.id)))
           throw new UsageError("你正在写的这一章，在别的窗口里删掉或并走了，刚写的几句还没存。请先把它们复制下来，再刷新页面。");
         // 别的窗口或记事本里也改过这一章：那一份先存档，两份都找得到
@@ -661,7 +763,13 @@ export function openLibrary(root: string) {
         }
         const [latest] = await listArchives(state.book, 1);
         if (when || Date.now() - Date.parse(latest!.at) > ARCHIVE_EVERY) await archive(state.book, when === "manual" ? "手动存档" : "自动存档");
-        return present(id, state);
+        const view = await present(id, state);
+        if (changed) {
+          const chars = view.chapters.reduce((sum, c) => sum + countChars(c.text), 0);
+          noteWriting(state.book, { type: "wrote", branch, chars, added: view.branches.find((b) => b.id === branch)?.written ?? 0 });
+        }
+        if (when) catchUp();
+        return view;
       }),
 
     /** 增删和调整章节 */
@@ -739,6 +847,7 @@ export function openLibrary(root: string) {
     /** 打开一份稿子。同名的书已经在、内容又不一样时，先问作者，不擅自处理 */
     create: (name: string, chapters: Chapter[], mode: OpenMode = "ask") =>
       exclusive(async (): Promise<{ id: string; state: "new" | "same" | "different" | "updated" }> => {
+        needRoot();
         let id = folderName(name);
         if (fs.existsSync(join(root, id))) {
           const book = isBook(join(root, id)) ? await locate(id) : join(root, id);
@@ -972,6 +1081,7 @@ export function openLibrary(root: string) {
           ...{ status: "open", answer: null, pushes: [], createdAt },
         }));
         if (found.length > 0) plant(now, { ...now.tree, nodes: [...now.tree.nodes, ...found] });
+        note(now.book, { type: "asked", branch, questionIds: found.map((q) => q.id) });
         return { view: await present(id, now, callsOf(replies)), dropped };
       });
     },
@@ -988,6 +1098,7 @@ export function openLibrary(root: string) {
           ...{ status: "open", answer: null, pushes: [], createdAt: new Date().toISOString() },
         };
         plant(state, { ...state.tree, nodes: [...state.tree.nodes, own] });
+        note(state.book, { type: "own", questionId: own.id });
         return present(id, state);
       }),
 
@@ -1000,6 +1111,7 @@ export function openLibrary(root: string) {
         if (countWords(text) < MIN_ANSWER_CHARS) throw new UsageError(`答案至少 ${MIN_ANSWER_CHARS} 个字，标点不算。`);
         if (text.length > MAX_ANSWER_CHARS) throw new UsageError(`答案最多 ${MAX_ANSWER_CHARS} 个字，再长就直接开枝去写吧。`);
         plant(state, amend(state.tree, "question", questionId, { status: "answered", answer: text }));
+        note(state.book, { type: "answered", questionId, chars: countChars(text) });
         return present(id, state);
       }),
 
@@ -1007,7 +1119,10 @@ export function openLibrary(root: string) {
     skip: (id: string, questionId: string) =>
       exclusive(async () => {
         const state = await open(id);
-        if (asked(state, questionId).status === "open") plant(state, amend(state.tree, "question", questionId, { status: "skipped" }));
+        if (asked(state, questionId).status === "open") {
+          plant(state, amend(state.tree, "question", questionId, { status: "skipped" }));
+          note(state.book, { type: "skipped", questionId });
+        }
         return present(id, state);
       }),
 
@@ -1023,6 +1138,7 @@ export function openLibrary(root: string) {
         needPushRoom(now); // 等 AI 的时候可能又推了几次
         const push = { kind, text: value.text.trim(), at: new Date().toISOString() };
         plant(state, amend(state.tree, "question", questionId, { pushes: [...now.pushes, push] }));
+        note(state.book, { type: "pushed", questionId, kind });
         return present(id, state, callsOf(replies));
       });
     },
@@ -1177,6 +1293,7 @@ export function openLibrary(root: string) {
           ...{ status: "seed", answer, hint: hint ?? null, decision: null, written: 0, savedAt: at, createdAt: at },
         };
         writeTree(book, { ...tree, nodes: [...tree.nodes, grown] }, { backup: true });
+        note(book, { type: "forked", branch: node, questionId: questionId ?? null });
         await arrive(book, node);
         return show(id);
       }),

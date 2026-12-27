@@ -19,7 +19,7 @@ const manuscript = (book: string) => join(book, "manuscript");
 const chapterFile = (id: string) => `chapters/${id}.md`;
 
 /** 先写临时文件再改名，中途断电也不会留下写了一半的文件 */
-function writeFile(path: string, content: string): void {
+export function writeFile(path: string, content: string): void {
   fs.mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, content);

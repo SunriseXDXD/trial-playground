@@ -1,6 +1,6 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AiError, type AiRequest, type Provider } from "../src/ai/complete.ts";
 import { mockProvider } from "../src/ai/mock.ts";
@@ -286,5 +286,63 @@ describe("按资料改稿子", () => {
     const id = await ready();
     await expect(library.correct(id, { op: "name", who: "阿照", to: "林岚" })).rejects.toThrow("已经有");
     await expect(library.correct(id, { op: "character", who: "沈姨", to: "added" })).rejects.toThrow("已经有");
+  });
+});
+
+describe("换一个地方放书", () => {
+  const elsewhere = () => join(root, "../", `${basename(root)}-新的`);
+  afterEach(() => rmSync(elsewhere(), { recursive: true, force: true }));
+
+  test("把书一起带过去：存档和资料都在，原来的那份不动", async () => {
+    const { id } = await library.create("书", chapters);
+    await readAll(id);
+    const before = await library.view(id);
+    expect(await library.relocate(elsewhere(), true)).toBe(1);
+    expect(library.root).toBe(elsewhere());
+    const { version, folder, savedAt, ...after } = await library.view(id);
+    expect(before).toMatchObject(after);
+    expect(folder).toBe(join(elsewhere(), id));
+    expect(Date.parse(savedAt)).toBeCloseTo(Date.parse(before.savedAt), -3);
+    expect(await library.archives(id)).toHaveLength(1);
+    await openLibrary(elsewhere()).view(id);
+    expect((await openLibrary(root).view(id)).chapters).toEqual(chapters);
+    expect(readdirSync(elsewhere())).toEqual([id]); // 没有留下复制到一半的
+  });
+
+  test("只换位置：新的地方是空的，原来的书还在原处", async () => {
+    await library.create("书", chapters);
+    expect(await library.relocate(elsewhere(), false)).toBe(0);
+    expect(await library.list()).toEqual([]);
+    expect(await openLibrary(root).list()).toHaveLength(1);
+  });
+
+  test("那里已经有同名的书：不搬，也不覆盖", async () => {
+    await library.create("书", chapters);
+    await openLibrary(elsewhere()).create("书", chapters.with(0, { ...chapters[0]!, text: "别的" }));
+    await expect(library.relocate(elsewhere(), true)).rejects.toThrow("《书》");
+    expect(library.root).toBe(root);
+    expect((await openLibrary(elsewhere()).view("书")).chapters[0]!.text).toBe("别的");
+  });
+
+  test.each([
+    ["不完整的位置", () => "小说", "完整"],
+    ["空的", () => "  ", "完整"],
+    ["现在的位置", () => root, "已经"],
+    ["现在的文件夹里面", () => join(root, "书", "里面"), "里面"],
+    ["放不进去的地方", () => join(root, "一个文件", "里面"), "写不进去"],
+  ])("%s：不换", async (name, where, message) => {
+    await library.create("书", chapters);
+    if (name === "放不进去的地方") {
+      writeFileSync(elsewhere(), "占住");
+      await expect(library.relocate(join(elsewhere(), "里面"), true)).rejects.toThrow(message);
+    } else await expect(library.relocate(where(), true)).rejects.toThrow(message);
+    expect(library.root).toBe(root);
+  });
+
+  test("放书的硬盘没插好：说明原因，不当成一本书都没有", async () => {
+    const away = openLibrary(elsewhere(), { settled: true });
+    await expect(away.list()).rejects.toThrow("找不到放书的文件夹");
+    await expect(away.create("书", chapters)).rejects.toThrow("找不到放书的文件夹");
+    expect(existsSync(elsewhere())).toBe(false);
   });
 });
