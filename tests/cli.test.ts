@@ -56,8 +56,8 @@ describe.concurrent("probe 命令", async () => {
   });
 
   test("当面询问时，不输入 y（包括直接关掉输入）就不发送", async () => {
-    for (const reply of ["\n", "n\n", ""]) {
-      const { status, stdout, stderr } = await answering(reply);
+    // 三次一起启动：一次接一次的话，机器忙时会超过 5 秒
+    for (const { status, stdout, stderr } of await Promise.all(["\n", "n\n", ""].map(answering))) {
       expect(status).toBe(1);
       expect(stdout).toContain("同意发送吗");
       expect(stderr).toContain("已取消，什么都没有发送");
