@@ -3,7 +3,7 @@ import type { Arrangement } from "../src/book.ts";
 import type { Chapter } from "../src/text.ts";
 import { Dialog } from "./dialogs.tsx";
 import { Glass, Marble } from "./glass.tsx";
-import type { AskedQuestion } from "./Guide.tsx";
+import type { AskedQuestion } from "./passages.ts";
 
 type Props = {
   bookName: string;
@@ -72,7 +72,7 @@ export function Shelf({ bookName, chapters, currentId, questions, theme, ...on }
                   {here.length > 0 && (
                     <span className="spots" title="这一章有问题的出处">
                       {here.map((q) => (
-                        <Marble key={q.question} marble={q.marble} />
+                        <Marble key={q.id} marble={q.marble} />
                       ))}
                     </span>
                   )}

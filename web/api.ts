@@ -1,11 +1,10 @@
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import type { Arrangement, BookSummary, BookView, EditAction, OpenMode, Writing } from "../src/book.ts";
-import type { CheckedQuestion } from "../src/questions.ts";
+import type { Arrangement, BookSummary, BookView, EditAction, Forking, OpenMode, Writing } from "../src/book.ts";
 import type { Archive } from "../src/store.ts";
 import type { Change } from "../src/story.ts";
 import type { Chapter } from "../src/text.ts";
+import type { PushKind } from "../src/tree.ts";
 
-export type Found = { questions: CheckedQuestion[]; droppedNote: string; model: string; calls: number; tokens: number };
 /** 用哪家 AI，以及作者同意发到哪里 */
 export type Ai = { service: ServiceOptions; agreedTo: string };
 
@@ -23,7 +22,6 @@ export const listServices = () => call<{ services: ServiceInfo[] }>("/services")
 /** 只问清楚会发给谁，不发送稿子 */
 export const checkService = (service: ServiceOptions, purpose: Purpose) =>
   call<{ destination: string; model: string }>("/services/check", { ...service, purpose });
-export const findQuestions = (request: { chapters: Chapter[]; asked: string[] } & Ai) => call<Found>("/questions", request);
 
 export const listBooks = () => call<{ folder: string; books: BookSummary[] }>("/books");
 export const createBook = (name: string, chapters: Chapter[], mode?: OpenMode) =>
@@ -39,8 +37,17 @@ export const fitsOnLeave = (body: string) => new Blob([body]).size < 60_000;
 export const saveOnLeave = (id: string, body: string) =>
   void fetch(`/api${pathOf(id, "/save")}`, { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {});
 export const arrangeChapters = (id: string, branch: string, how: Arrangement) => on(id, "/arrange", { branch, ...how });
-export const forkBranch = (id: string, branch: string, title: string, chapterId: string) => on(id, "/branches", { branch, title, chapterId });
+export const forkBranch = (id: string, from: Forking) => on(id, "/branches", from);
 export const openBranch = (id: string, branch: string) => on(id, "/branches/open", { branch });
+export const parkBranch = (id: string, branch: string, reason: string) => on(id, "/branches/park", { branch, reason });
+export const unparkBranch = (id: string, branch: string) => on(id, "/branches/unpark", { branch });
+/** 从开头读到 chapterId 这一章 */
+export const findQuestions = (id: string, branch: string, chapterId: string, ai: Ai) =>
+  call<{ view: BookView; droppedNote: string }>(pathOf(id, "/questions"), { branch, chapterId, ...ai });
+export const askOwn = (id: string, branch: string, chapterId: string, question: string) => on(id, "/questions/own", { branch, chapterId, question });
+export const answerQuestion = (id: string, questionId: string, answer: string) => on(id, "/questions/answer", { questionId, answer });
+export const skipQuestion = (id: string, questionId: string) => on(id, "/questions/skip", { questionId });
+export const pushQuestion = (id: string, questionId: string, kind: PushKind, ai: Ai) => on(id, "/questions/push", { questionId, kind, ...ai });
 export const readChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/read", { chapterId, ...ai });
 export const mergeStory = (id: string, ai: Ai) => on(id, "/merge", ai);
 export const reviseChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/revise", { chapterId, ...ai });

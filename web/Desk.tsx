@@ -1,17 +1,19 @@
 import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
 import type { Arrangement, BookView } from "../src/book.ts";
-import { MAIN } from "../src/config.ts";
-import { fitChapters } from "../src/manuscript.ts";
-import { type LocatedQuote, locateQuote } from "../src/quotes.ts";
+import { MAIN, MAX_SEEDS } from "../src/config.ts";
+import { fitChapters, type Known } from "../src/manuscript.ts";
+import type { LocatedQuote } from "../src/quotes.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars } from "../src/text.ts";
+import type { PushKind, Question } from "../src/tree.ts";
 import * as api from "./api.ts";
-import { Fork, Path, Tree } from "./Branches.tsx";
+import { Aim, Fork, Full, growth, Path, Tree } from "./Branches.tsx";
 import { Archives, Consent, type Destination, FirstRead, timeOf } from "./dialogs.tsx";
 import { Glass } from "./glass.tsx";
-import { type AskedQuestion, Guide, type Status } from "./Guide.tsx";
+import { type Drafts, Guide, OWN, type Status } from "./Guide.tsx";
 import { Manuscript } from "./Manuscript.tsx";
+import { place, toAsked } from "./passages.ts";
 import { createSaver } from "./saver.ts";
 import { isIncomplete, ServicePicker } from "./ServicePicker.tsx";
 import { Shelf } from "./Shelf.tsx";
@@ -19,14 +21,13 @@ import { StoryPanel } from "./Story.tsx";
 import { useStored } from "./stored.ts";
 import { takeTurns } from "./turns.ts";
 
-/** 看到哪里、问到了哪些问题。只留在这个标签页里，关掉就清除；书本身存在硬盘上 */
+/** 看到哪里、写了一半的答案。只留在这个标签页里，关掉就清除；书、问题和答案都存在硬盘上 */
 type Work = {
   /** 正在看的章节 */
   currentId: string;
   /** 找问题时读到哪一章为止。点出处只是翻过去看一眼，不改变它 */
   readToId: string;
-  questions: AskedQuestion[];
-  droppedNote: string;
+  drafts: Drafts;
   calls: number;
 };
 /** 透镜压着的那一处。稿子会变，所以记的是哪句话，显示时再找位置 */
@@ -60,12 +61,15 @@ const problemOf = (error: unknown): Status => ({ kind: "problem", text: messageO
 const agreed = new Set<string>();
 
 /** 这次会发哪几章，说给作者听 */
-function describeScope(chapters: Chapter[]): { text: string; tooLong: boolean } {
+function describeScope(chapters: Chapter[], known: Known): { text: string; tooLong: boolean } {
   try {
-    const { sent, skipped, count } = fitChapters(chapters);
-    const [first, last] = [sent[0]!, sent.at(-1)!];
-    const range = first === last ? `「${last.title}」` : `「${first.title}」到「${last.title}」`;
-    return { text: `会读${range}，共 ${count} 字。${skipped.length > 0 ? "更早的章节放不下，这次不读。" : ""}`, tooLong: false };
+    const { sent, skipped, count } = fitChapters(chapters, known);
+    const [first, last] = [chapters.indexOf(sent[0]!), chapters.indexOf(sent.at(-1)!)];
+    const inRow = sent.length > 2 && last - first === sent.length - 1;
+    const range = inRow ? `「${sent[0]!.title}」到「${sent.at(-1)!.title}」` : sent.map((c) => `「${c.title}」`).join("");
+    const told = known.story.characters.length > 0 || known.story.plots.some((p) => p.read);
+    const more = skipped.length > 0 ? `还有 ${skipped.length} 章没整理过资料，又放不下，这次不读。` : "";
+    return { text: `会读${range}，共 ${count} 字${told ? "，还有整理好的故事资料" : ""}。${more}`, tooLong: false };
   } catch (error) {
     return { text: messageOf(error), tooLong: true };
   }
@@ -77,14 +81,6 @@ function backdropOf(title: string, bookName: string): string {
   return (match ? match[1]! : title).trim() || bookName;
 }
 
-/** 引用现在在哪里。这句话已经改掉时为空 */
-function place(chapters: Chapter[], quote: LocatedQuote): LocatedQuote | null {
-  const text = chapters.find((c) => c.id === quote.chapterId)?.text ?? "";
-  if (text.startsWith(quote.text, quote.start)) return quote;
-  const span = locateQuote(text, quote.text);
-  return span && { ...quote, ...span };
-}
-
 /** 打开着的一本书 */
 export function Desk({ view, first, services, theme, problem, finish, onProblem, onView, onFirstDone, onTheme, onLeave }: Props) {
   const { id, chapters } = view;
@@ -92,8 +88,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const [work, setWork] = useStored<Work>(sessionStorage, `work:${id}`, {
     currentId: last,
     readToId: last,
-    questions: [],
-    droppedNote: "",
+    drafts: {},
     calls: 0,
   });
   const [choice, setChoice] = useStored<ServiceOptions>(sessionStorage, "service", { service: "claude" });
@@ -106,7 +101,11 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const [asking, setAsking] = useState<Asking | null>(null);
   const [archives, setArchives] = useState<Archive[] | null>(null);
   const [page, setPage] = useState<"text" | "tree">("text");
-  const [forking, setForking] = useState(false);
+  /** 正在开枝：从哪个问题开，或者直接开 */
+  const [forking, setForking] = useState<{ question: Question | null } | null>(null);
+  const [droppedNote, setDroppedNote] = useState("");
+  const [pushing, setPushing] = useState<{ id: string; status: Status } | null>(null);
+  const [aim, setAim] = useState<{ id: string; at: number } | null>(null);
   const [landing, setLanding] = useState<"top" | "end">("end");
   const [locked, setLocked] = useState(false);
   const [unsaved, setUnsaved] = useState<string | null>(null);
@@ -189,8 +188,15 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const current = chapters.find((c) => c.id === work.currentId) ?? chapters.at(-1)!;
   const readToId = exists(work.readToId) ? work.readToId : last;
   const upToHere = useMemo(() => chapters.slice(0, chapters.findIndex((c) => c.id === readToId) + 1), [chapters, readToId]);
-  const scope = useMemo(() => describeScope(upToHere), [upToHere]);
-  const { questions } = work;
+  const scope = useMemo(() => {
+    const fresh = view.story.plots.filter((p) => p.read && !view.stale.includes(p.chapterId)).map((p) => p.chapterId);
+    return describeScope(upToHere, { fresh: new Set(fresh), story: view.story });
+  }, [upToHere, view.story, view.stale]);
+  const drafts = work.drafts ?? {}; // 以前的版本没有这一项
+  const questions = useMemo(
+    () => toAsked(view.questions, view.branch).map((q) => ({ ...q, quotes: q.quotes.map((quote) => place(chapters, quote) ?? quote) })),
+    [view.questions, view.branch, chapters],
+  );
 
   const marks = useMemo(() => {
     const asked = questions.flatMap(({ marble, quotes }) =>
@@ -250,23 +256,33 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
 
   const find = async (ai: api.Ai) => {
     setGuideStatus({ kind: "finding", text: "正在读稿子，通常要等一两分钟。你可以继续写。" });
+    setDroppedNote("");
     try {
       await saver.flush();
-      const { chapters } = latest.current;
-      const readable = chapters.slice(0, chapters.findIndex((c) => c.id === readToId) + 1);
-      const found = await api.findQuestions({ chapters: fitChapters(readable).sent, asked: questions.map((q) => q.question), ...ai });
-      count(found.calls);
-      const { droppedNote } = found;
-      setWork((w) => {
-        if (found.questions.length === 0) return { ...w, droppedNote };
-        const old = w.questions.map((q) => ({ ...q, marble: null }));
-        return { ...w, droppedNote, questions: [...found.questions.map((q, i) => ({ ...q, marble: i })), ...old] };
-      });
-      const none = "这一章暂时没找到好问题。换一章试试。";
-      const { length } = found.questions;
-      setGuideStatus(note(length === 0 ? none : `找到 ${length} 个问题。点出处，可以看它在稿子里的位置。`));
+      const { branch, questions: old } = latest.current;
+      const found = await api.findQuestions(id, branch, readToId, ai);
+      show(found.view);
+      count(found.view.calls);
+      setDroppedNote(found.droppedNote);
+      const fresh = found.view.questions.filter((q) => q.type !== "own" && old.every((o) => o.id !== q.id)).length;
+      const none = "这一章暂时没找到好问题。换一章试试，或者写下你自己的问题。";
+      const elsewhere = found.view.branch === branch ? "" : `放在${nameOf(branch)}里了。`;
+      setGuideStatus(note(fresh === 0 ? none : `找到 ${fresh} 个问题。${elsewhere || "挑一个想写的，先答一句。"}`));
     } catch (error) {
       setGuideStatus(problemOf(error));
+    }
+  };
+
+  const push = async (questionId: string, kind: PushKind, ai: api.Ai) => {
+    const report = (status: Status) => setPushing({ id: questionId, status });
+    report({ kind: "finding", text: "正在想，你可以继续写" });
+    try {
+      const next = await api.pushQuestion(id, questionId, kind, ai);
+      show(next);
+      count(next.calls);
+      report(IDLE);
+    } catch (error) {
+      report(problemOf(error));
     }
   };
 
@@ -356,6 +372,23 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
     stopped.current = true;
     if (await act(work)) setPage("text");
   };
+  const nameOf = (branch: string) => {
+    const title = latest.current.branches.find((b) => b.id === branch)?.title;
+    return title ? `「${title}」` : "主稿";
+  };
+  const draft = (key: string, text: string | null) =>
+    setWork((w) => {
+      const { [key]: _, ...rest } = w.drafts ?? {};
+      return { ...w, drafts: text === null ? rest : { ...rest, [key]: text } };
+    });
+  /** 看一个问题：回到提它的那条枝，在引导里翻到它 */
+  const seeQuestion = async ({ id: questionId, parentId }: Question) => {
+    if (parentId !== view.branch) await goTo(() => api.openBranch(id, parentId));
+    setPage("text");
+    setTab("引导");
+    setOpen(true);
+    setAim({ id: questionId, at: Date.now() });
+  };
   const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
   const exportText = (branch: string) =>
     saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch), download: "" }).click(), tell);
@@ -364,9 +397,11 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
   const glyphs = backdropOf(current.title, id);
   const onBranch = view.branches.find((b) => b.id === view.branch);
+  const pinned = page === "text" && onBranch?.answer != null ? { answer: onBranch.answer, hint: onBranch.hint } : null;
+  const seeds = view.branches.filter((b) => b.status === "seed");
 
   return (
-    <div className="desk" data-guide={open}>
+    <div className="desk" data-guide={open} data-aim={pinned ? (pinned.hint ? 2 : 1) : undefined}>
       <div className="backdrop" aria-hidden="true" style={{ "--count": [...glyphs].length } as CSSProperties}>
         {glyphs}
       </div>
@@ -380,15 +415,30 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
           draftOf={saver.draft}
           onWrite={write}
         />
-      {page === "tree" && <Tree {...{ chapters }} branch={view.branch} branches={view.branches} onOpen={openBranch} onExport={exportText} />}
+      {page === "tree" && (
+        <Tree
+          chapters={chapters}
+          branch={view.branch}
+          branches={view.branches}
+          questions={view.questions}
+          onOpen={openBranch}
+          onQuestion={seeQuestion}
+          onExport={exportText}
+          onPark={(branch, reason) => act(() => api.parkBranch(id, branch, reason))}
+          onUnpark={(branch) => act(() => api.unparkBranch(id, branch))}
+        />
+      )}
       <Path
         branch={view.branch}
         branches={view.branches}
+        questions={view.questions}
         onTree={page === "tree"}
         onOpen={openBranch}
-        onFork={() => setForking(true)}
+        onQuestion={seeQuestion}
+        onFork={() => setForking({ question: null })}
         onShowTree={() => setPage(page === "tree" ? "text" : "tree")}
       />
+      {pinned && <Aim key={view.branch} {...pinned} />}
 
       <Shelf
         {...{ chapters, questions, theme, onTheme, onLeave }}
@@ -423,18 +473,41 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
           <div className="scroll" key={tab}>
             {tab === "引导" ? (
               <Guide
-                {...{ chapters, questions, scope, picker }}
+                {...{ chapters, questions, scope, picker, drafts, aim, pushing, droppedNote }}
+                branches={view.branches}
                 focusId={focus?.id ?? null}
                 status={guideStatus}
-                droppedNote={work.droppedNote}
                 onFind={() =>
                   withConsent("think", scope.text.replace(/^会读|。.*$/g, ""), "调用 1 次，回答格式不对时再加 1 次", setGuideStatus, find)
                 }
                 onFocus={jump}
-                onSkip={(question) => {
-                  setWork((w) => ({ ...w, questions: w.questions.map((q) => (q.question === question ? { ...q, marble: null } : q)) }));
-                  if (focus?.id.startsWith(`${question}#`)) setFocus(null);
+                onDraft={draft}
+                onOwn={async (question) => {
+                  const known = new Set(latest.current.questions.map((q) => q.id));
+                  const done = await act(() => api.askOwn(id, latest.current.branch, current.id, question));
+                  const own = done?.questions.find((q) => !known.has(q.id));
+                  if (!own) return;
+                  draft(OWN, null);
+                  draft(own.id, ""); // 记下来之后，接着就答
                 }}
+                onAnswer={async (questionId, answer) => {
+                  if (await act(() => api.answerQuestion(id, questionId, answer))) draft(questionId, null);
+                }}
+                onSkip={async (questionId) => {
+                  if (focus?.id.startsWith(`${questionId}#`)) setFocus(null);
+                  await act(() => api.skipQuestion(id, questionId));
+                }}
+                onPush={(questionId, kind) =>
+                  withConsent(
+                    "think",
+                    "这个问题、你写的答案和引用的原文",
+                    "调用 1 次，提示不合格时再加 1 次",
+                    (status) => setPushing({ id: questionId, status }),
+                    (ai) => push(questionId, kind, ai),
+                  )
+                }
+                onFork={(question) => setForking({ question })}
+                onOpen={openBranch}
               />
             ) : (
               <StoryPanel
@@ -486,7 +559,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
         <span>
           {chapters.length} 章，{total} 字
         </span>
-        {onBranch && <span>本枝新增 {onBranch.written} 字</span>}
+        {onBranch && <span>{growth(onBranch)}</span>}
         <span>
           {unsaved ? "没存上" : `${archived > 0 ? "已存档" : "已保存"} ${timeOf(view.savedAt)}`}
         </span>
@@ -516,17 +589,29 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
         />
       )}
       {asking && <Consent {...asking} />}
-      {forking && (
-        <Fork
-          from={onBranch ? `「${onBranch.title}」` : "主稿"}
-          chapter={current.title}
-          onDone={(title) => {
-            setForking(false);
-            goTo(() => api.forkBranch(id, latest.current.branch, title, current.id));
-          }}
-          onClose={() => setForking(false)}
-        />
-      )}
+      {forking &&
+        (seeds.length >= MAX_SEEDS ? (
+          <Full
+            seeds={seeds}
+            onOpen={(branch) => {
+              setForking(null);
+              openBranch(branch);
+            }}
+            onPark={(branch, reason) => act(() => api.parkBranch(id, branch, reason))}
+            onClose={() => setForking(null)}
+          />
+        ) : (
+          <Fork
+            from={nameOf(view.branch)}
+            chapter={current.title}
+            question={forking.question}
+            onDone={(title, hint) => {
+              setForking(null);
+              goTo(() => api.forkBranch(id, { branch: latest.current.branch, title, chapterId: current.id, questionId: forking.question?.id, hint }));
+            }}
+            onClose={() => setForking(null)}
+          />
+        ))}
       {archives && (
         <Archives
           archives={archives}

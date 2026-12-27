@@ -467,12 +467,19 @@ textarea {
 .desk {
   --shelf: clamp(196px, 17vw, 240px);
   --guide: clamp(336px, 28vw, 400px);
+  --aim: 0px; /* 枝条上面那一两行答案和提示占的高度 */
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  overflow: clip; /* hidden 的话，翻到某个问题时整页会跟着滚 */
 }
 .desk[data-guide="false"] {
   --guide: 0px;
+}
+.desk[data-aim="1"] {
+  --aim: 36px;
+}
+.desk[data-aim="2"] {
+  --aim: 62px;
 }
 
 /* 当前章名的大字，衬在玻璃后面 */
@@ -592,8 +599,8 @@ textarea {
   inset: 0;
   overflow: auto;
   padding: 0 calc(var(--guide) + var(--gap) * 3) 0 calc(var(--shelf) + var(--gap) * 3);
-  scroll-padding: 110px 0; /* 上下各有一条玻璃浮在上面，光标不能躲到它们后面 */
-  mask-image: linear-gradient(transparent 52px, #000 100px calc(100% - 100px), transparent calc(100% - 52px));
+  scroll-padding: calc(110px + var(--aim)) 0 110px; /* 上下各有一条玻璃浮在上面，光标不能躲到它们后面 */
+  mask-image: linear-gradient(transparent calc(52px + var(--aim)), #000 calc(100px + var(--aim)) calc(100% - 100px), transparent calc(100% - 52px));
   scrollbar-width: none;
 }
 .manuscript[data-hidden] {
@@ -604,7 +611,7 @@ textarea {
   text-autospace: no-autospace; /* 稿子照原样显示 */
   max-width: 35em;
   margin: 0 auto;
-  padding: 12vh 0 40vh;
+  padding: calc(12vh + var(--aim)) 0 40vh;
   font: 400 19px/2 var(--author);
 }
 .manuscript textarea {
@@ -711,7 +718,8 @@ textarea {
   text-overflow: ellipsis;
   cursor: pointer;
 }
-.path li:first-child button {
+.path li:first-child button,
+.path .told {
   font-family: var(--tool);
 }
 .path li button:hover {
@@ -726,6 +734,48 @@ textarea {
 .path > .quiet[aria-pressed="true"] {
   background: var(--press);
   color: var(--ink);
+}
+
+/* 枝条上，一直看得见自己当时的答案和选中的提示 */
+.aim {
+  position: absolute;
+  top: calc(var(--gap) + 53px);
+  left: calc((100vw + var(--shelf) - var(--guide)) / 2);
+  translate: -50% 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  width: min(690px, calc(100vw - var(--shelf) - var(--guide) - var(--gap) * 5));
+  max-height: 50vh;
+  overflow: hidden;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  font-size: 16px;
+  line-height: 24px;
+  text-align: left;
+  cursor: pointer;
+}
+.aim:hover {
+  background: var(--press);
+}
+.aim span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aim span:nth-child(odd) {
+  color: var(--ink-soft);
+}
+.aim[aria-expanded="true"] {
+  overflow: auto;
+  background: var(--pane-solid);
+  box-shadow: 0 8px 28px var(--shade);
+}
+.aim[aria-expanded="true"] span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 树 */
@@ -788,6 +838,14 @@ textarea {
 .limb .open span {
   color: var(--ink-soft);
   font-size: 15px;
+}
+/* 问题是工具提的，用楷体；作者自己的问题用宋体 */
+.limb .asked strong:not(.own) {
+  font-family: var(--tool);
+}
+.limb .asked strong {
+  font-size: 18px;
+  font-weight: 400;
 }
 .tree .hint {
   max-width: 30em;
@@ -884,12 +942,94 @@ textarea {
   overflow-wrap: anywhere;
 }
 .question > ul,
-.question > .quiet {
+.question > .row,
+.question > .reply {
   grid-column: 2;
 }
-.question > .quiet {
+.ask {
   justify-self: start;
   margin-left: -10px;
+}
+
+/* 先答一句，再推一把 */
+.reply {
+  display: grid;
+  gap: 10px;
+}
+.reply > .quiet {
+  justify-self: start;
+  margin: -8px 0 0 -10px;
+}
+.reply textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--rim) / 0.22);
+  border-radius: 12px;
+  background: var(--press);
+  font-size: 17px;
+  line-height: 1.75;
+  resize: vertical;
+}
+.reply .row .hint {
+  margin-left: 6px;
+}
+.answer {
+  font-size: 18px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pushes {
+  display: grid;
+  gap: 8px;
+}
+.pushes li {
+  display: grid;
+  grid-template-columns: 3.4em 1fr;
+  align-items: baseline;
+}
+.pushes span {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+.pushes p {
+  font-size: 18px;
+  line-height: 1.5;
+}
+.kinds {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.kinds .hint {
+  grid-column: 1 / -1;
+}
+.kinds button {
+  display: grid;
+  padding: 8px 4px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--press);
+  cursor: pointer;
+}
+.kinds button span {
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+.kinds button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--press), var(--ink) 12%);
+}
+.kinds button:disabled {
+  color: var(--ink-soft);
+  cursor: default;
+}
+.grown {
+  display: grid;
+  justify-items: start;
+}
+.grown .quiet {
+  margin-left: -10px;
+  text-align: left;
 }
 .quote {
   display: grid;
@@ -1320,6 +1460,40 @@ summary {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hints {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.hints legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.hints label {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.hints input {
+  flex: none;
+  accent-color: var(--action);
+}
+.seeds {
+  display: grid;
+  gap: 12px;
+}
+.seeds li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.seeds li p {
+  display: grid;
+}
 .archives {
   max-height: 44vh;
   overflow: auto;
@@ -1458,6 +1632,15 @@ summary {
   .path {
     order: -1;
     flex-wrap: wrap;
+  }
+  .aim {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    order: -1;
+    translate: none;
+    width: 100%;
+    background: var(--pane-solid);
   }
   .notice {
     position: sticky;

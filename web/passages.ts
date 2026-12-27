@@ -1,5 +1,7 @@
 import { sameEnds } from "../src/diff.ts";
-import type { Span } from "../src/quotes.ts";
+import { type LocatedQuote, locateQuote, type Span } from "../src/quotes.ts";
+import type { Chapter } from "../src/text.ts";
+import type { Question } from "../src/tree.ts";
 
 /** marble：第几颗弹珠，也就是第几个问题。同一个问题的弹珠和出处用同一种颜色；-1 是没有颜色的标记 */
 export type Mark = Span & { marble: number };
@@ -57,8 +59,36 @@ export function shiftMarks<T extends Span>(marks: T[], before: string, after: st
   });
 }
 
-/** 从主稿走到这条枝，经过哪几条。不包括主稿 */
-export function pathTo<T extends { id: string; parentId: string }>(branches: T[], id: string): T[] {
-  const branch = branches.find((b) => b.id === id);
-  return branch ? [...pathTo(branches, branch.parentId), branch] : [];
+/** 从主稿走到这条枝，经过哪几条枝、哪几个问题。不包括主稿 */
+export function pathTo<T extends { id: string; parentId: string }>(nodes: T[], id: string): T[] {
+  const node = nodes.find((n) => n.id === id);
+  return node ? [...pathTo(nodes, node.parentId), node] : [];
+}
+
+/** 引用现在在哪里。这一段可能分到或并到了别的章节；这句话已经改掉时为空 */
+export function place(chapters: Chapter[], quote: LocatedQuote): LocatedQuote | null {
+  const home = chapters.find((c) => c.id === quote.chapterId);
+  if (home?.text.startsWith(quote.text, quote.start)) return quote;
+  const span = home && locateQuote(home.text, quote.text);
+  if (span) return { ...quote, ...span };
+  const moved = chapters.find((c) => c.text.includes(quote.text));
+  if (!moved) return null;
+  const start = moved.text.indexOf(quote.text);
+  return { ...quote, chapterId: moved.id, start, end: start + quote.text.length };
+}
+
+/** marble：最近一次找到的几个，各有一颗弹珠。earlier：以前没答的和跳过的，收起来 */
+export type AskedQuestion = Question & { marble: number | null; earlier: boolean };
+
+/** 这条枝上提过的问题，新的在前 */
+export function toAsked(all: Question[], branch: string): AskedQuestion[] {
+  const here = all.filter((q) => q.parentId === branch);
+  const latest = here.findLast((q) => q.type !== "own")?.createdAt;
+  const batch = here.filter((q) => q.type !== "own" && q.createdAt === latest);
+  return here
+    .map((q): AskedQuestion => {
+      const marble = q.status !== "skipped" && batch.includes(q) ? batch.indexOf(q) : null;
+      return { ...q, marble, earlier: q.status === "skipped" || (q.status === "open" && q.type !== "own" && marble === null) };
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

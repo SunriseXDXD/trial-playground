@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { shiftMarks, toLines, toPieces } from "../web/passages.ts";
+import type { Question } from "../src/tree.ts";
+import { place, shiftMarks, toAsked, toLines, toPieces } from "../web/passages.ts";
 
 describe("把正文按标记切开，一个字也不少", () => {
   const joined = (text: string, marks: Parameters<typeof toPieces>[1]) => toPieces(text, marks).map((p) => p.text).join("");
@@ -48,4 +49,44 @@ describe("作者写字的时候，标记跟着挪", () => {
     ["改了标记里的字，标记就没了", "　　他是右撇子。她也是。", []],
     ["整段删掉", "　　她也是。", []],
   ])("%s", (_, after, expected) => expect(shiftMarks([mark], before, after)).toEqual(expected));
+});
+
+describe("引用现在在哪里", () => {
+  const chapters = [
+    { id: "c1", title: "一", text: "他走了。\n她把信藏进钢琴。" },
+    { id: "c2", title: "二", text: "钟停了三年。" },
+  ];
+  const quote = { chapterId: "c1", text: "她把信藏进钢琴", start: 0, end: 7 };
+  test("前面加了字，重新找位置", () => expect(place(chapters, quote)).toEqual({ ...quote, start: 5, end: 12 }));
+  test("这一段分到或并到了别的章节，也找得到", () =>
+    expect(place(chapters, { ...quote, chapterId: "c9" })).toEqual({ ...quote, start: 5, end: 12 }));
+  test("这句话已经改掉了", () => expect(place(chapters, { ...quote, text: "她把信烧掉了" })).toBeNull());
+});
+
+describe("引导里列哪些问题", () => {
+  const ask = (id: string, createdAt: string, more: Partial<Question> = {}): Question => ({
+    ...{ kind: "question", id, parentId: "main", chapterId: "c1", type: "motive", question: `${id}？`, quotes: [] },
+    ...{ status: "open", answer: null, pushes: [], createdAt, ...more },
+  });
+  const all = [
+    ask("旧的", "1"),
+    ask("答过的", "1", { status: "answered", answer: "她怕弟弟先看到。" }),
+    ask("甲", "2"),
+    ask("跳过的", "2", { status: "skipped" }),
+    ask("丙", "2"),
+    ask("自己的", "3", { type: "own" }),
+    ask("别的枝上的", "4", { parentId: "a" }),
+  ];
+  const shown = (branch: string) => toAsked(all, branch).map(({ id, marble, earlier }) => [id, marble, earlier]);
+
+  test("新的在前，最近一次的带弹珠；答过的和自己的一直在，其余收进以前的", () =>
+    expect(shown("main")).toEqual([
+      ["自己的", null, false],
+      ["甲", 0, false],
+      ["跳过的", null, true],
+      ["丙", 2, false],
+      ["旧的", null, true],
+      ["答过的", null, false],
+    ]));
+  test("只列这条枝上提的", () => expect(shown("a")).toEqual([["别的枝上的", 0, false]]));
 });
