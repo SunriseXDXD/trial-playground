@@ -16,6 +16,10 @@ export type UsageEvent =
   /** 要了一次灵感，和跳过了一条 */
   | { type: "inspired"; branch: string; ideaIds: string[] }
   | { type: "passed"; ideaId: string }
+  /** 请 AI 写一段、写好一份草稿、放进一条枝 */
+  | { type: "commissioned"; branch: string; commissionId: string }
+  | { type: "drafted"; commissionId: string; chars: number }
+  | { type: "placed"; branch: string; commissionId: string; chars: number }
   /** chars 是全文字数，added 是这条枝新增的字数，写在主稿上时是 0 */
   | { type: "wrote"; branch: string; chars: number; added: number };
 export type Usage = UsageEvent & { at: string };
@@ -64,6 +68,7 @@ export function summarize(books: Usage[][]) {
   const skipped = new Set(all.flatMap((e) => (e.type === "skipped" ? [e.questionId] : [])));
 
   const written = new Map(all.flatMap((e) => (e.type === "wrote" ? [[e.branch, e.added] as const] : []))); // 只留每条枝最后一次的
+  for (const e of all) if (e.type === "placed" && written.has(e.branch)) written.set(e.branch, Math.max(written.get(e.branch)! - e.chars, 0)); // AI 写的不算
   const addedPerQuestion: Record<string, number> = {};
   for (const e of all)
     if (e.type === "forked" && e.questionId) addedPerQuestion[e.questionId] = (addedPerQuestion[e.questionId] ?? 0) + (written.get(e.branch) ?? 0);

@@ -29,17 +29,20 @@ export function anthropicProvider({ model, client = new Anthropic(), keyPlace = 
   const retry = model.startsWith("claude-haiku") ? {} : { betas: ["server-side-fallback-2026-07-01" as const], fallbacks: "default" as const };
   return {
     destination: `Anthropic（${new URL(client.baseURL).host}）`,
-    async send({ system, user, schema }) {
+    async send({ system, user, schema, signal }) {
       const { type, schema: jsonSchema } = zodOutputFormat(schema);
       const message = await client.beta.messages
-        .stream({
-          model,
-          max_tokens: 32_000,
-          system,
-          messages: [{ role: "user", content: user }],
-          output_config: { effort: "high", format: { type, schema: jsonSchema } },
-          ...retry,
-        })
+        .stream(
+          {
+            model,
+            max_tokens: 32_000,
+            system,
+            messages: [{ role: "user", content: user }],
+            output_config: { effort: "high", format: { type, schema: jsonSchema } },
+            ...retry,
+          },
+          { signal },
+        )
         .finalMessage()
         .catch((error: unknown) => {
           throw explain(error, client, keyPlace);

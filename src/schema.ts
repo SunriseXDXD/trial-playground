@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { IMPACT_NAMES, MAX_CANDIDATES, MAX_IDEA_CANDIDATES, MAX_IDEA_CHARS, MAX_IMPACTS, MAX_NOTE_CHARS, MAX_PUSH_CHARS, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
+import { IMPACT_NAMES, MAX_ASKS, MAX_CANDIDATES, MAX_IDEA_CANDIDATES, MAX_IDEA_CHARS, MAX_IMPACTS, MAX_NOTE_CHARS, MAX_POINT_CHARS, MAX_POINTS, MAX_PUSH_CHARS, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
 
 export const GapType = z.enum([
   "dropped", // 提过之后没再提
@@ -80,6 +80,20 @@ export const PushText = z.object({ text: z.string().max(MAX_PUSH_CHARS) });
 export const FindIdeas = z.object({ items: z.array(z.object({ text: z.string().max(MAX_IDEA_CHARS), quote: Quote })).max(MAX_IDEA_CANDIDATES) });
 export const IdeaAnswer = z.object({ items: z.array(z.object({ text: z.string(), quote: z.object({ chapterId: z.string(), text: z.string() }) })) });
 export type IdeaCandidate = z.infer<typeof IdeaAnswer>["items"][number];
+
+/** 写之前问清楚：发给 AI 的格式要求。收到时怎么核对，见 commission.ts */
+const By = z.enum(["author", "ai"]);
+export const Interview = z.object({
+  questions: z.array(z.object({ text: z.string().max(MAX_QUESTION_CHARS), quote: Quote })).max(MAX_ASKS),
+  points: z.array(z.object({ text: z.string().max(MAX_POINT_CHARS), by: By })).max(MAX_POINTS),
+});
+export const InterviewAnswer = z.object({
+  questions: z.array(z.object({ text: z.string(), quote: z.object({ chapterId: z.string(), text: z.string() }) })),
+  points: z.array(z.object({ text: z.string(), by: By })),
+});
+export type AskCandidate = z.infer<typeof InterviewAnswer>["questions"][number];
+/** 写一段 */
+export const WriteDraft = z.object({ paragraphs: z.array(z.string()) });
 
 /** 影响检查：采用一条枝之后，后文的一章里哪些地方可能对不上 */
 export const ImpactType = z.enum(Object.keys(IMPACT_NAMES) as (keyof typeof IMPACT_NAMES)[]);

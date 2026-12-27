@@ -9,6 +9,8 @@ export type AiRequest = {
   schema: z.ZodType;
   /** 符合格式的例子，给不能严格限定格式的服务商用 */
   example: unknown;
+  /** 作者点了「停下」 */
+  signal?: AbortSignal;
 };
 export type AiReply = { text: string; model: string; inputTokens: number; outputTokens: number };
 
@@ -42,6 +44,7 @@ export async function complete<T>(
   const firstCheck = check(first.text, answer);
   if ("value" in firstCheck) return { value: firstCheck.value, replies: [first] };
 
+  request.signal?.throwIfAborted();
   const user = `${request.user}\n\n你上一次的输出没有通过检查，请按要求重新输出。问题是：\n${firstCheck.problem}`;
   const second = await provider.send({ ...request, user });
   const secondCheck = check(second.text, answer);

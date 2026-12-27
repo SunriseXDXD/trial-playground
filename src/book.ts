@@ -5,9 +5,11 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { type Changed, changedSince, type Choice, planAdoption, settle, type Step, type Versions } from "./adopt.ts";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
-import { buildIdeaRequest, buildImpactRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
+import { buildDraftRequest, buildIdeaRequest, buildImpactRequest, buildInterviewRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
+import { appendDraft, type Ask, asksOf, Commission, draftAnswer, editPoints, interviewAnswer, needClear, pickAsks, pickPoints, settleRound, tidyDraft } from "./commission.ts";
 import {
   ARCHIVE_EVERY,
+  DRAFT_LENGTHS,
   LOG_EVERY,
   MAIN,
   MAX_ANSWER_CHARS,
@@ -16,6 +18,7 @@ import {
   MAX_OWN_QUESTION,
   MAX_PUSHES,
   MAX_REVISE_CHAPTERS,
+  MAX_WISH_CHARS,
   MIN_ANSWER_CHARS,
 } from "./config.ts";
 import { countWords, writtenChars } from "./diff.ts";
@@ -74,6 +77,7 @@ import {
   grow,
   heardOn,
   type Idea,
+  lineage,
   needSeedRoom,
   NO_PROGRESS,
   Progress,
@@ -105,6 +109,8 @@ export type BookView = {
   questions: Question[];
   /** 整本书的灵感。parentId 是在哪条枝上要的 */
   ideas: Idea[];
+  /** 请 AI 写过的每一段，从问问题到草稿。branchId 是在哪条枝上请的 */
+  commissions: Commission[];
   /** 整本书的试读记录，和做过的试读卡 */
   readings: Reading[];
   cards: Card[];
@@ -133,6 +139,10 @@ export type Arrangement =
 export type EditAction = { action: "adopt"; text: string } | { action: "keep" } | { action: "undo" };
 /** 从现在的样子开一条枝。从问题开枝时，写明是哪个问题、选中了哪句提示；从灵感开枝时，写明是哪条灵感 */
 export type Forking = { branch: string; title: string; chapterId: string; questionId?: string; hint?: string; ideaId?: string };
+/** 请 AI 接着 chapterId 这一章写一段。wish 可以是空的 */
+export type Ordering = { branch: string; chapterId: string; wish: string; length: number };
+/** 回答这一轮问题。null 是「你来定」；enough：没答的都由 AI 定，不用再问 */
+export type Replying = { commissionId: string; answers: Record<string, string | null>; enough: boolean };
 /** 一条枝和开枝时、和上一级现在的比较 */
 export type Comparison = {
   branch: string;
@@ -338,6 +348,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
 
   const readTree = (book: string) => readData(book, "tree.json", Tree, EMPTY_TREE);
   const writeTree = (book: string, tree: Tree, options?: { backup: boolean }) => writeData(book, "tree.json", tree, options);
+  const readCommissions = (book: string) => readData(book, "commissions.json", z.array(Commission), []);
   const readCorrections = (book: string) => readData(book, "corrections.json", z.array(Correction), []);
 
   /** 开枝时的正文不会变，记住最近用到的一份，不用每次都从存档里读 */
@@ -454,6 +465,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
       })),
       questions: questionsOf(tree),
       ideas: tree.ideas,
+      commissions: readCommissions(book),
       readings: tree.readings,
       cards: tree.cards,
       chapters,
@@ -644,6 +656,53 @@ export function openLibrary(root: string, { settled = false } = {}) {
     if (chapters.length === 0) throw new UsageError("找不到这一章。请刷新页面再试。");
     const fresh = new Set(chapters.filter((c) => state.extracts.has(c.id) && !isStale(state, c)).map((c) => c.id));
     return { chapters, known: { fresh, story: state.story }, story: storyText(compose({ ...state, chapters }), fresh) };
+  }
+
+  const commissionOf = (book: string, commissionId: string): Commission => {
+    const commission = readCommissions(book).find((c) => c.id === commissionId);
+    if (!commission) throw new UsageError("找不到这一段。请刷新页面再试。");
+    return commission;
+  };
+  /** 里面有作者写的回答，所以留备份 */
+  function amendCommission(book: string, commissionId: string, change: Partial<Commission>): void {
+    const all = readCommissions(book).map((c) => (c.id === commissionId ? { ...c, ...change } : c));
+    writeData(book, "commissions.json", all, { backup: true });
+  }
+  /** AI 正在问或正在写的几段。同一段不能同时做两次 */
+  const working = new Map<string, AbortController>();
+  /** 占住这一段，做完放开。作者点了停下，就不等 AI 了，返回 null */
+  async function workOn<T>(commissionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+    needIdle(commissionId);
+    const stop = new AbortController();
+    working.set(commissionId, stop);
+    const { signal } = stop;
+    try {
+      const halted = new Promise<null>((done) => signal.addEventListener("abort", () => done(null), { once: true }));
+      return await Promise.race([work(signal), halted]);
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
+    } finally {
+      working.delete(commissionId);
+    }
+  }
+  function needIdle(commissionId: string): void {
+    if (working.has(commissionId)) throw new NotYetError("AI 还没写完这一段。请等一会儿，再刷新页面。");
+  }
+  /** 问和写都要读那条枝上的稿子，所以得先在那条枝上 */
+  function onSameBranch({ tree }: State, { branchId }: Commission): void {
+    if (tree.current !== branchId) throw new UsageError("这一段是在另一条枝上请 AI 写的。请先切换到那条枝。");
+  }
+
+  /** 问一轮，或者问清楚了、列出要点 */
+  async function interview(state: State, commission: Commission, enough: boolean, provider: Provider, signal?: AbortSignal): Promise<{ change: Partial<Commission>; calls: number }> {
+    const { chapters, known, story } = upTo(state, commission.chapterId);
+    const asked = asksOf(commission);
+    const progress = { round: commission.rounds.length + 1, enough, left: asked.some((q) => q.left), asked: asked.map((q) => q.text) };
+    const { value, replies } = await complete(provider, { ...buildInterviewRequest(chapters, commission, enough, known, story), signal }, interviewAnswer(chapters, progress));
+    const more = pickAsks(value.questions, chapters, progress.asked).map((ask): Ask => ({ id: randomUUID().slice(0, 8), ...ask, answer: null, left: false }));
+    const change: Partial<Commission> = more.length > 0 ? { rounds: [...commission.rounds, more] } : { status: "ready", points: pickPoints(value.points) };
+    return { change, calls: callsOf(replies) };
   }
 
   /** 作者先答，AI 后说 */
@@ -1129,6 +1188,120 @@ export function openLibrary(root: string, { settled = false } = {}) {
           plant(state, settleIdea(state.tree, ideaId, "skipped"));
           note(state.book, { type: "passed", ideaId });
         }
+        return present(id, state);
+      }),
+
+    /** 请 AI 写一段。先问第一轮问题，不动笔 */
+    async commission(id: string, { branch, chapterId, wish, length }: Ordering, provider: Provider): Promise<BookView> {
+      const said = wish.trim();
+      if (said.length > MAX_WISH_CHARS) throw new UsageError(`想写什么，最多说 ${MAX_WISH_CHARS} 个字。`);
+      if (length < 1 || length > DRAFT_LENGTHS.at(-1)!) throw new UsageError(`一次最多写 ${DRAFT_LENGTHS.at(-1)} 字。`);
+      const state = await exclusive(() => open(id));
+      stay(state, branch);
+      const fresh: Commission = {
+        ...{ id: randomUUID().slice(0, 8), branchId: branch, chapterId, wish: said, length },
+        ...{ status: "asking", rounds: [], points: [], drafts: [], createdAt: new Date().toISOString() },
+      };
+      const { change, calls } = await interview(state, fresh, false, provider);
+      return exclusive(async () => {
+        const now = await open(id);
+        // 这条枝上没写完的那一段收起来，不删
+        const old = readCommissions(now.book).map((c) => (c.branchId === branch && c.status !== "used" ? { ...c, status: "dropped" as const } : c));
+        writeData(now.book, "commissions.json", [...old, { ...fresh, ...change }], { backup: true });
+        note(now.book, { type: "commissioned", branch, commissionId: fresh.id });
+        return present(id, now, calls);
+      });
+    },
+
+    /** 作者答完一轮。回答先存下来，再让 AI 看还有没有不清楚的 */
+    async reply(id: string, { commissionId, answers, enough }: Replying, provider: Provider): Promise<BookView> {
+      needIdle(commissionId);
+      const { state, commission } = await exclusive(async () => {
+        const state = await open(id);
+        const old = commissionOf(state.book, commissionId);
+        onSameBranch(state, old);
+        if (old.status !== "asking") throw new UsageError("这一段已经问清楚了。请刷新页面再试。");
+        const rounds = settleRound(old, answers, enough, MAX_ANSWER_CHARS);
+        amendCommission(state.book, commissionId, { rounds });
+        return { state, commission: { ...old, rounds } };
+      });
+      const done = await workOn(commissionId, (signal) => interview(state, commission, enough, provider, signal));
+      return exclusive(async () => {
+        const { book } = await open(id);
+        if (done && commissionOf(book, commissionId).status === "asking") amendCommission(book, commissionId, done.change);
+        return show(id, done?.calls ?? 1); // 停下的那次，AI 可能已经在写了，也算一次
+      });
+    },
+
+    /** 作者改要点 */
+    setPoints: (id: string, commissionId: string, lines: string[]) =>
+      exclusive(async () => {
+        const state = await open(id);
+        const old = commissionOf(state.book, commissionId);
+        needIdle(commissionId);
+        needClear(old);
+        amendCommission(state.book, commissionId, { points: editPoints(old.points, lines), status: "ready" });
+        return present(id, state);
+      }),
+
+    /** 照要点写一份草稿。没问清楚就不写；写好的和稿子分开存 */
+    async draft(id: string, commissionId: string, provider: Provider): Promise<BookView> {
+      const { request, chapter } = await exclusive(async () => {
+        const state = await open(id);
+        const commission = commissionOf(state.book, commissionId);
+        onSameBranch(state, commission);
+        needClear(commission);
+        const { chapters, known, story } = upTo(state, commission.chapterId);
+        return { request: buildDraftRequest(chapters, commission, known, story), chapter: chapters.at(-1)! };
+      });
+      const done = await workOn(commissionId, (signal) => complete(provider, { ...request, signal }, draftAnswer));
+      return exclusive(async () => {
+        if (!done) return show(id, 1); // 停下的那次也算
+        const { book } = await open(id);
+        const text = tidyDraft(done.value.paragraphs, chapter.text);
+        const draft = { id: randomUUID().slice(0, 8), text, after: fingerprint(chapter), usedIn: null, at: new Date().toISOString() };
+        const { drafts, status } = commissionOf(book, commissionId);
+        // 等 AI 的时候作者可能另起了一段，这一段收起来了：草稿照样留着，状态不变
+        amendCommission(book, commissionId, { drafts: [...drafts, draft], status: status === "ready" || status === "drafted" ? "drafted" : status });
+        note(book, { type: "drafted", commissionId, chars: countChars(text) });
+        return show(id, callsOf(done.replies));
+      });
+    },
+
+    /** 停下正在做的这一段 */
+    halt: (commissionId: string): void => working.get(commissionId)?.abort(),
+
+    /** 采用一份草稿：接在枝条里那一章的末尾。主稿不直接改 */
+    useDraft: (id: string, { branch, commissionId, draftId }: { branch: string; commissionId: string; draftId: string }) =>
+      exclusive(async () => {
+        const state = await open(id);
+        stay(state, branch);
+        if (branch === MAIN) throw new NotYetError("AI 写的只能放进枝条。请先开一条枝。");
+        const { branchId, chapterId, drafts } = commissionOf(state.book, commissionId);
+        const draft = drafts.find((d) => d.id === draftId);
+        if (!draft) throw new UsageError("找不到这份草稿。请刷新页面再试。");
+        if (draft.usedIn !== null) throw new UsageError("这份草稿已经放进稿子了。放进去之前的样子，可以在「存档」里找到。");
+        if (!lineage(state.tree, branch).includes(branchId)) throw new UsageError("这份草稿是在另一条枝上写的。请先切换到那条枝。");
+        const chapter = state.chapters.find((c) => c.id === chapterId);
+        if (!chapter) throw new UsageError("要接着写的那一章已经不在这里了。可以从草稿里复制需要的部分。");
+        await change(state, "采用 AI 写的草稿", () => {
+          const next = { ...chapter, text: appendDraft(state.chapters, chapterId, draft.text) };
+          state.chapters = state.chapters.with(state.chapters.indexOf(chapter), next);
+          findExtracts(state.book, [next], state);
+          refreshRenames(state); // 草稿里还在用旧名字的，也列出来
+        });
+        amendCommission(state.book, commissionId, { status: "used", drafts: drafts.map((d) => (d === draft ? { ...d, usedIn: branch } : d)) });
+        note(state.book, { type: "placed", branch, commissionId, chars: countWords(draft.text) });
+        return show(id);
+      }),
+
+    /** 不要这一段了。问过的和写好的都留着 */
+    dropCommission: (id: string, commissionId: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        const { status } = commissionOf(state.book, commissionId);
+        working.get(commissionId)?.abort();
+        if (status !== "used") amendCommission(state.book, commissionId, { status: "dropped" });
         return present(id, state);
       }),
 

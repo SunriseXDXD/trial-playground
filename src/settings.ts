@@ -14,7 +14,7 @@ import { writeFile } from "./store.ts";
 export const ServiceId = z.enum(["claude", "deepseek", "qwen", "custom"]);
 export type ServiceId = z.infer<typeof ServiceId>;
 export const Purpose = z.enum(["think", "check", "read"]);
-/** 要做的事：找问题和改原句、影响检查、整理资料 */
+/** 要做的事：找问题、改原句和写草稿，影响检查，整理资料 */
 export type Purpose = z.infer<typeof Purpose>;
 
 const Models = z.partialRecord(ServiceId, z.partialRecord(Purpose, z.string().trim()));
@@ -30,9 +30,11 @@ export const Settings = z.looseObject({
   /** 作者改过的模型。没改的用默认的 */
   models: Models.default({}),
   editor: Editor.default({ size: 19, leading: 2 }),
+  /** 作者允许 AI 写正文。默认不许 */
+  aiWrites: z.boolean().default(false),
 });
 export type Settings = z.infer<typeof Settings>;
-export const SettingsChange = z.object({ service: ServiceId, custom: Custom, models: Models, editor: Editor }).partial();
+export const SettingsChange = z.object({ service: ServiceId, custom: Custom, models: Models, editor: Editor, aiWrites: z.boolean() }).partial();
 type SettingsChange = z.infer<typeof SettingsChange>;
 
 /** 每个密钥记着是给哪个地址用的，换了地址就不能再用，免得发给别家 */

@@ -1,4 +1,4 @@
-import type { GapCandidate, IdeaCandidate, ImpactItem, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
+import type { AskCandidate, GapCandidate, IdeaCandidate, ImpactItem, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
 import type { AiRequest, Provider } from "./complete.ts";
 
 // 固定数据，内容对应 fixtures/潮汐钟.txt。最后两条是故意放的坏回答，用来确认它们会被拦下。
@@ -41,6 +41,25 @@ const IDEAS: IdeaCandidate[] = [
   { text: "信烧剩的一角被风吹到了邻居院里。", quote: { chapterId: "c1", text: "林岚后来把信烧掉了" } },
   { text: "考官说“我认得你父亲”，留下林岚单独谈话。", quote: { chapterId: "c3", text: "她弹完一首曲子，手心全是汗" } },
 ];
+
+// 最后一个是故意放的坏问题：原文是编的
+const ASKS: AskCandidate[] = [
+  { text: "林岚到家时，那封信还在琴底吗？", quote: { chapterId: "c1", text: "林岚把那封没有寄信人的信塞进钢琴底板的缝里" } },
+  { text: "这一段停在她发现信的事之前，还是之后？", quote: { chapterId: "c1", text: "墙上的潮汐钟停在四点十分" } },
+  { text: "信烧掉以后，灰倒在了哪里？", quote: { chapterId: "c1", text: "林岚后来把信烧掉了" } },
+];
+/** 第一轮提问，之后列要点。作者说由 AI 定的，标明是 AI 定的 */
+const interview = (prompt: string) =>
+  prompt.includes("这是第一轮")
+    ? { questions: ASKS, points: [] }
+    : {
+        questions: [],
+        points: [
+          { text: "林岚回到家，先去摸钢琴底板的缝。", by: "author" },
+          { text: "停在她发现缝里是空的那一刻。", by: /作者答：你来定|不用再问了/.test(prompt) ? "ai" : "author" },
+        ],
+      };
+const DRAFT = { paragraphs: ["门没有锁。林岚把蛏子放进水盆，没有开灯。", "她蹲下去，手伸到钢琴底下，沿着那条缝摸过去。", "缝里是空的。"] };
 
 const person = (name: string, aliases: string[], stateAtEnd: string, ...facts: [string, string, string][]) => ({
   name,
@@ -142,6 +161,8 @@ function answer({ task, user }: AiRequest): object {
   if (task === "merge") return merge(user);
   if (task === "push") return push(user);
   if (task === "ideas") return { items: IDEAS };
+  if (task === "interview") return interview(user);
+  if (task === "draft") return DRAFT;
   if (task === "impact") return { items: IMPACTS[titleIn(user)] ?? [] };
   return { items: task === "revise" ? revise(user) : GAPS };
 }

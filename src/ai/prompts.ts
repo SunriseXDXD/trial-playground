@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import type { Commission } from "../commission.ts";
 import { PUSH_NAMES } from "../config.ts";
 import type { Extract } from "../extract.ts";
 import { fitChapters, type Known } from "../manuscript.ts";
-import { FindIdeas, FindImpact, GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
+import { FindIdeas, FindImpact, GapQuestions, Interview, MergeAnswer, PushText, ReadChapter, ReviseAnswer, WriteDraft } from "../schema.ts";
 import type { Names } from "../story.ts";
 import type { Chapter } from "../text.ts";
 import type { PushKind, Question } from "../tree.ts";
@@ -56,6 +57,51 @@ export function buildIdeaRequest(chapters: Chapter[], before: string[] = [], kno
     user: fill(load("给灵感"), { before: list(before, "（还没有）"), ...manuscript(chapters, known, story).values }),
     schema: FindIdeas,
     example: { items: [{ text: "谁做了什么，局面因此怎么变。", quote: { chapterId: "c1", text: "照抄的原文" } }] },
+  };
+}
+
+/** 请 AI 写的这一段：接在哪里、多长、作者要什么、问过什么。chapters 的最后一章是要接着写的那一章 */
+function order(chapters: Chapter[], { wish, length, rounds }: Pick<Commission, "wish" | "length" | "rounds">) {
+  const { title, text } = chapters.at(-1)!;
+  return {
+    place: text.trim() === "" ? `写「${title}」的开头，这一章还没有字。` : `接在「${title}」现在的结尾后面。`,
+    length: String(length),
+    wish: wish || "（没有写）",
+    talk: list(rounds.flat().map(({ text, answer }) => `问：${text}\n  作者答：${answer ?? "你来定"}`), "（还没有）"),
+  };
+}
+type Order = Pick<Commission, "wish" | "length" | "rounds">;
+
+/** 写之前问清楚。enough：作者说不用再问了 */
+export function buildInterviewRequest(chapters: Chapter[], commission: Order, enough: boolean, known?: Known, story = ""): AiRequest {
+  const first = commission.rounds.length === 0;
+  const now = first
+    ? "这是第一轮。一定要提问，points 留空。"
+    : enough
+      ? "作者说不用再问了。questions 必须留空；还拿不准的由你定，在 points 里列出来，by 填 ai。"
+      : "作者答过了。看看还有没有拿不准的：有就接着问，没有就列出要点。";
+  const quote = { chapterId: "c1", text: "照抄的原文" };
+  return {
+    task: "interview",
+    system: load("系统-问清楚"),
+    user: fill(load("问清楚"), { ...order(chapters, commission), now, ...manuscript(chapters, known, story).values }),
+    schema: Interview,
+    example: first ? { questions: [{ text: "……？", quote }], points: [] } : { questions: [], points: [{ text: "谁做了什么。", by: "author" }, { text: "停在哪里。", by: "ai" }] },
+  };
+}
+
+/** 照要点写一段 */
+export function buildDraftRequest(chapters: Chapter[], commission: Order & Pick<Commission, "points">, known?: Known, story = ""): AiRequest {
+  return {
+    task: "draft",
+    system: load("系统-写草稿"),
+    user: fill(load("写草稿"), {
+      ...order(chapters, commission),
+      points: commission.points.map((p, i) => `${i + 1}. ${p.text}`).join("\n"),
+      ...manuscript(chapters, known, story).values,
+    }),
+    schema: WriteDraft,
+    example: { paragraphs: ["第一段", "第二段"] },
   };
 }
 

@@ -39,6 +39,18 @@ describe("兼容 OpenAI 接口的服务商", () => {
     expect(await provider.send(request)).toEqual({ text: '{"items":[]}', model: "deepseek-v4-pro", inputTokens: 120, outputTokens: 45 });
   });
 
+  test("作者点了停下，就断开连接", async () => {
+    const stop = new AbortController();
+    let link: AbortSignal | null | undefined;
+    const hanging = (_: unknown, init?: RequestInit) => {
+      link = init?.signal;
+      setTimeout(() => stop.abort());
+      return new Promise<Response>((_, fail) => link?.addEventListener("abort", () => fail(link!.reason), { once: true }));
+    };
+    await expect(openaiCompatibleProvider({ ...settings, maxRetries: 0, fetch: hanging }).send({ ...request, signal: stop.signal })).rejects.toThrow();
+    expect(link!.aborted).toBe(true);
+  });
+
   test("发到指定的地址和模型，要求返回 JSON，并在提示词里写明格式和例子", async () => {
     const { provider, sent } = replying(streamed([{ content: "{}" }]));
     await provider.send(request);

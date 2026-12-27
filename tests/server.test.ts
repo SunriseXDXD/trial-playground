@@ -231,6 +231,54 @@ describe("点我获取灵感", () => {
   });
 });
 
+describe("让 AI 写", () => {
+  const WRITE = `${bookPath}/commissions`;
+  const order = { ...demo, wish: "", length: 500 };
+  const allow = (server: ReturnType<typeof build>, aiWrites = true) => post(server, "/api/settings", { aiWrites });
+
+  test("默认不许；没有允许时后端不发送，关掉以后也一样", async () => {
+    const { server, sent } = spying();
+    await openBook(server);
+    expect((await get(server, "/api/settings")).json().aiWrites).toBe(false);
+    const ordered = { ...order, ...real };
+    expect((await post(server, WRITE, ordered)).statusCode).toBe(409);
+    expect(sent()).toBe(0);
+
+    expect((await allow(server)).json().aiWrites).toBe(true);
+    expect((await post(server, WRITE, { ...ordered, agreedTo: "" })).statusCode).toBe(409); // 允许写，不等于同意发给这一家
+    expect(sent()).toBe(0);
+    const [{ id: commissionId, rounds }] = (await post(server, WRITE, ordered)).json().commissions;
+    expect(sent()).toBe(1);
+
+    await allow(server, false);
+    const answers = Object.fromEntries(rounds[0].map((q: { id: string }) => [q.id, null]));
+    expect((await post(server, `${WRITE}/reply`, { commissionId, answers, enough: false, agreedTo: real.agreedTo })).statusCode).toBe(409);
+    expect((await post(server, `${WRITE}/draft`, { commissionId, agreedTo: real.agreedTo })).statusCode).toBe(409);
+    expect(sent()).toBe(1);
+  });
+
+  test("问清楚、改要点、写草稿、采用进枝条", async () => {
+    const server = buildServer();
+    await openBook(server);
+    await allow(server);
+    const [{ id: commissionId, rounds }] = (await post(server, WRITE, order)).json().commissions;
+    expect((await post(server, `${WRITE}/draft`, { commissionId, ...demoAi })).statusCode).toBe(409); // 还没问清楚
+    const answers = Object.fromEntries(rounds[0].map((q: { id: string }) => [q.id, "信不见了"]));
+    const [ready] = (await post(server, `${WRITE}/reply`, { commissionId, answers, enough: false, ...demoAi })).json().commissions;
+    expect(ready.status).toBe("ready");
+    expect((await post(server, `${WRITE}/points`, { commissionId, points: ["停在她关上琴盖的时候"] })).statusCode).toBe(200);
+    const [{ drafts }] = (await post(server, `${WRITE}/draft`, { commissionId, ...demoAi })).json().commissions;
+    const use = { commissionId, draftId: drafts[0].id };
+    expect((await post(server, `${WRITE}/use`, { ...use, branch: "main" })).statusCode).toBe(409);
+    const { branch } = (await post(server, `${bookPath}/branches`, { branch: "main", title: "信不见了", chapterId: "c3" })).json();
+    const used = (await post(server, `${WRITE}/use`, { ...use, branch })).json();
+    expect(used.commissions[0].status).toBe("used");
+    expect(used.chapters[2].text).toContain(drafts[0].text.split("\n")[0]);
+    expect((await post(server, `${WRITE}/stop`, { commissionId })).statusCode).toBe(200);
+    expect((await post(server, `${WRITE}/drop`, { commissionId: "没有" })).statusCode).toBe(400);
+  });
+});
+
 describe("书和故事资料", () => {
   const path = bookPath;
   const open = openBook;

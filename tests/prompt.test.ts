@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { buildGapRequest, buildPushRequest } from "../src/ai/prompts.ts";
+import { buildDraftRequest, buildGapRequest, buildInterviewRequest, buildPushRequest } from "../src/ai/prompts.ts";
 import type { Chapter } from "../src/text.ts";
 
 const chapter = (n: number, text: string): Chapter => ({ id: `c${n}`, title: `第${n}章`, text });
@@ -39,6 +39,29 @@ describe("找问题的提示词", () => {
 
   test("当前章自己就超过 3 万字时报错，不偷偷截断", () => {
     expect(() => buildGapRequest([chapter(1, "字".repeat(30_001))])).toThrow(/30001 字/);
+  });
+});
+
+describe("请 AI 写的提示词", () => {
+  const quote = { chapterId: "c1", text: "正文甲", start: 0, end: 3 };
+  const said = (answer: string | null) => ({ id: "q1", text: "她先告诉谁？", quote, answer, left: answer === null });
+  const order = { wish: "写她回家", length: 1500, rounds: [[said("弟弟"), said(null)]] };
+  const two = [chapter(1, "正文甲"), chapter(2, "正文乙")];
+
+  test("提问时写明接在哪里、多长、要求和答过的；第一轮只能问", () => {
+    const { task, user } = buildInterviewRequest(two, order, false);
+    expect(task).toBe("interview");
+    for (const part of ["接在「第2章」现在的结尾后面", "1500 字", "写她回家", "她先告诉谁？", "作者答：弟弟", "作者答：你来定", "看看还有没有拿不准的"]) expect(user).toContain(part);
+    expect(user).not.toContain("{{");
+    expect(buildInterviewRequest(two, { ...order, rounds: [] }, false).user).toContain("这是第一轮");
+    expect(buildInterviewRequest(two, order, true).user).toContain("不用再问了");
+  });
+
+  test("写稿时照要点，并带上答过的；空的一章说明是开头", () => {
+    const { task, user } = buildDraftRequest([chapter(1, "正文甲"), chapter(2, "　　")], { ...order, wish: "", points: [{ text: "她先告诉弟弟", by: "author" }, { text: "停在门口", by: "ai" }] });
+    expect(task).toBe("draft");
+    for (const part of ["1. 她先告诉弟弟\n2. 停在门口", "作者答：弟弟", "写「第2章」的开头", "（没有写）", "正文甲"]) expect(user).toContain(part);
+    expect(user).not.toContain("{{");
   });
 });
 

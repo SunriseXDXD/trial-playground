@@ -52,6 +52,18 @@ describe("Claude 服务商", () => {
     });
   });
 
+  test("作者点了停下，就断开连接", async () => {
+    const stop = new AbortController();
+    let link: AbortSignal | null | undefined;
+    const hanging = (_: unknown, init?: RequestInit) => {
+      link = init?.signal;
+      setTimeout(() => stop.abort());
+      return new Promise<Response>((_, fail) => link?.addEventListener("abort", () => fail(link!.reason), { once: true }));
+    };
+    await expect(anthropicProvider({ model: "claude-opus-5-6", client: new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: hanging }) }).send({ ...request, signal: stop.signal })).rejects.toThrow();
+    expect(link!.aborted).toBe(true);
+  });
+
   test("格式要求里没有接口不接受的数组长度限制", async () => {
     const { client, sent } = clientReplying(streamed('{"items":[]}'));
     await anthropicProvider({ model: "claude-opus-5-6", client }).send(request);

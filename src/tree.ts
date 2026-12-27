@@ -11,7 +11,7 @@ export const PushKind = z.enum(Object.keys(PUSH_NAMES) as (keyof typeof PUSH_NAM
 export type PushKind = z.infer<typeof PushKind>;
 
 /** 一处原文，和它在那一章里的位置 */
-const Located = z.object({ chapterId: z.string(), text: z.string(), start: z.number().int(), end: z.number().int() });
+export const Located = z.object({ chapterId: z.string(), text: z.string(), start: z.number().int(), end: z.number().int() });
 
 /** 一个问题，长在提它的那条枝上 */
 export const Question = z.object({

@@ -44,16 +44,19 @@ export function openaiCompatibleProvider(settings: CompatibleSettings): Provider
       const reply = { text: "", model, inputTokens: 0, outputTokens: 0 };
       try {
         // 边生成边接收：思考时间长的模型，一次性等结果容易超时
-        const chunks = await client.chat.completions.create({
-          model,
-          messages: [
-            { role: "system", content: `${request.system}\n\n${describeFormat(request)}` },
-            { role: "user", content: request.user },
-          ],
-          response_format: { type: "json_object" },
-          stream: true,
-          stream_options: { include_usage: true },
-        });
+        const chunks = await client.chat.completions.create(
+          {
+            model,
+            messages: [
+              { role: "system", content: `${request.system}\n\n${describeFormat(request)}` },
+              { role: "user", content: request.user },
+            ],
+            response_format: { type: "json_object" },
+            stream: true,
+            stream_options: { include_usage: true },
+          },
+          { signal: request.signal },
+        );
         for await (const chunk of chunks) {
           const choice = chunk.choices?.[0];
           reply.text += choice?.delta?.content ?? "";

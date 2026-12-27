@@ -25,6 +25,12 @@ export const MAX_PUSH_CHARS = 40;
 export const MAX_IDEAS = 3; // 点一次「点我获取灵感」，最多给几条
 export const MAX_IDEA_CANDIDATES = 5; // 一次最多向 AI 要几条候选
 export const MAX_IDEA_CHARS = 60;
+/** 让 AI 写一段时，可以选的长短 */
+export const DRAFT_LENGTHS = [500, 1500, 4000] as const;
+export const MAX_WISH_CHARS = 500; // 开头说想写什么，最多多少字
+export const MAX_ASKS = 5; // 动笔之前，一轮最多问几个问题
+export const MAX_POINTS = 20; // 要点最多几条
+export const MAX_POINT_CHARS = 100;
 /** 影响检查里的三种情况 */
 export const IMPACT_NAMES = { conflict: "对不上", needs_setup: "缺铺垫", broken_thread: "线索断了" } as const;
 export const MAX_IMPACT_CHAPTERS = 8; // 影响检查点一次最多查几章

@@ -50,6 +50,7 @@ const WithAi = z.object({ agreedTo: z.string() });
 const Ask = WithAi.extend({ branch: z.string(), chapterId: z.string() });
 const Own = OnBranch.extend({ chapterId: z.string(), question: z.string() });
 const OnQuestion = z.object({ questionId: z.string() });
+const OnCommission = z.object({ commissionId: z.string() });
 const WithChapter = WithAi.extend({ chapterId: z.string() });
 const OpenBook = z.object({ name: z.string(), chapters: Chapters, mode: z.enum(["look", "ask", "update", "copy"]).optional() });
 const SettleEdit = z.object({ editId: z.string() }).and(
@@ -68,7 +69,7 @@ const download = (reply: FastifyReply, name: string, type: string, content: stri
   reply.type(type).header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(name)}`).send(content);
 
 /** 设置页看到的样子。没有密钥，只说每家有没有 */
-export type SettingsView = Pick<Settings, "service" | "custom" | "editor"> & {
+export type SettingsView = Pick<Settings, "service" | "custom" | "editor" | "aiWrites"> & {
   /** 作者改过的模型 */
   models: Settings["models"];
   services: ServiceInfo[];
@@ -106,15 +107,20 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   const chosen = settings.read().books;
   const library = openLibrary(books ?? (fixed || chosen || DEFAULT_BOOKS), { settled: !books && !fixed && chosen !== null });
   const present = (): SettingsView => {
-    const { service, custom, models, editor } = settings.read();
+    const { service, custom, models, editor, aiWrites } = settings.read();
     const services = listServices(env, settings.keys(), custom.baseURL);
-    return { service, custom, models, editor, services, books: { folder: library.root, fixed: !!fixed } };
+    return { service, custom, models, editor, aiWrites, services, books: { folder: library.root, fixed: !!fixed } };
   };
   /** 作者同意过，才拿得到能发送稿子的服务商 */
   const agreed = ({ agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
     const { provider } = choose(purpose);
     if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}。还没有得到你的同意，没有发送任何内容。`);
     return provider;
+  };
+  /** 作者允许过 AI 写，才拿得到能写的服务商 */
+  const allowed = (ai: z.infer<typeof WithAi>): Provider => {
+    if (!settings.read().aiWrites) throw new NotYetError("你还没有允许 AI 写。请在「让 AI 写」里打开。");
+    return agreed(ai, "think");
   };
 
   server.addHook("onRequest", async (request, reply) => {
@@ -232,13 +238,38 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
 
   server.post<Book>("/api/books/:id/ideas/skip", async ({ params, body }) => library.skipIdea(params.id, z.object({ ideaId: z.string() }).parse(body).ideaId));
 
-  // 下面七个会调用 AI
+  server.post<Book>("/api/books/:id/commissions/points", async ({ params, body }) => {
+    const { commissionId, points } = OnCommission.extend({ points: z.array(z.string()) }).parse(body);
+    return library.setPoints(params.id, commissionId, points);
+  });
+  server.post<Book>("/api/books/:id/commissions/stop", async ({ body }) => {
+    library.halt(OnCommission.parse(body).commissionId);
+    return {};
+  });
+  server.post<Book>("/api/books/:id/commissions/use", async ({ params, body }) =>
+    library.useDraft(params.id, OnCommission.extend({ branch: z.string(), draftId: z.string() }).parse(body)),
+  );
+  server.post<Book>("/api/books/:id/commissions/drop", async ({ params, body }) => library.dropCommission(params.id, OnCommission.parse(body).commissionId));
+
+  // 下面十个会调用 AI。前三个是请 AI 写一段，要作者先允许过；没问清楚时，library.draft 不写
+  server.post<Book>("/api/books/:id/commissions", async ({ params, body }) => {
+    const { agreedTo, ...order } = Ask.extend({ wish: z.string(), length: z.number().int() }).parse(body);
+    return library.commission(params.id, order, allowed({ agreedTo }));
+  });
+  server.post<Book>("/api/books/:id/commissions/reply", async ({ params, body }) => {
+    const { agreedTo, ...replying } = WithAi.extend({ commissionId: z.string(), answers: z.record(z.string(), z.string().nullable()), enough: z.boolean() }).parse(body);
+    return library.reply(params.id, replying, allowed({ agreedTo }));
+  });
+  server.post<Book>("/api/books/:id/commissions/draft", async ({ params, body }) => {
+    const { commissionId, ...ai } = WithAi.extend({ commissionId: z.string() }).parse(body);
+    return library.draft(params.id, commissionId, allowed(ai));
+  });
   server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);
     const { view, dropped } = await library.ask(params.id, { branch, chapterId }, agreed(ai, "think"));
     return { view, droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个问题没通过检查，没有显示：${formatDropped(dropped)}。` : "" };
   });
-  // 作者点了就给，不用先答。这是“作者先答，AI 后说”唯一的例外
+  // 作者点了就给，不用先答。这是“作者先答，AI 后说”的例外
   server.post<Book>("/api/books/:id/ideas", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);
     return library.inspire(params.id, { branch, chapterId }, agreed(ai, "think"));
