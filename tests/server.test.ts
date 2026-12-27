@@ -1,17 +1,26 @@
-import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AiError } from "../src/ai/complete.ts";
 import { mockProvider } from "../src/ai/mock.ts";
 import { chooseService } from "../src/ai/services.ts";
 import { openManuscript } from "../src/manuscript.ts";
-import { buildServer } from "../src/server/server.ts";
+import { buildServer as build } from "../src/server/server.ts";
+
+// 书存在临时文件夹里，不碰作者自己的
+let books: string;
+beforeEach(() => (books = mkdtempSync(join(tmpdir(), "books-"))));
+afterEach(() => rmSync(books, { recursive: true, force: true }));
+const buildServer = (settings: Omit<NonNullable<Parameters<typeof build>[0]>, "books"> = {}) => build({ books, ...settings });
 
 const fixture = new URL("../fixtures/潮汐钟.txt", import.meta.url);
 const chapters = openManuscript("潮汐钟.txt", readFileSync(fixture));
 const demo = { chapters, asked: [], service: { service: "demo" }, agreedTo: "本机（演示数据）" };
 const real = { ...demo, service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
 
-const post = (server: ReturnType<typeof buildServer>, url: string, payload: object, headers = {}) =>
+const get = (server: ReturnType<typeof build>, url: string) => server.inject({ url, headers: { host: "127.0.0.1:5210" } });
+const post = (server: ReturnType<typeof build>, url: string, payload: object, headers = {}) =>
   server.inject({ method: "POST", url, payload, headers: { host: "127.0.0.1:5210", ...headers } });
 
 /** 假装选中了一家真的服务商，记下有没有真的发送 */
@@ -115,5 +124,80 @@ describe("本机服务", () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
     expect(response.headers["content-security-policy"]).not.toContain("http");
+  });
+});
+
+describe("书和故事资料", () => {
+  const demoAi = { service: { service: "demo" }, agreedTo: "本机（演示数据）" };
+  const realAi = { service: { service: "deepseek" }, agreedTo: "某家（api.example.com）" };
+  const path = `/api/books/${encodeURIComponent("潮汐钟")}`;
+  const open = (server: ReturnType<typeof build>) => post(server, "/api/books", { name: "潮汐钟", chapters });
+
+  test("从打开稿子到采用一处改法，走完一遍", async () => {
+    const server = buildServer();
+    expect((await open(server)).json()).toEqual({ id: "潮汐钟", state: "new" });
+    expect((await get(server, "/api/books")).json()).toMatchObject({ folder: books, books: [{ id: "潮汐钟", chapters: 3 }] });
+
+    for (const { id } of chapters) expect((await post(server, `${path}/read`, { chapterId: id, ...demoAi })).statusCode).toBe(200);
+    expect((await post(server, `${path}/merge`, demoAi)).json().story.unread).toEqual([]);
+
+    const change = { op: "fact", who: "阿照", was: { attr: "惯用手", value: "左撇子" }, to: { attr: "惯用手", value: "右撇子" } };
+    expect((await post(server, `${path}/corrections`, change)).json().pending.changes).toHaveLength(1);
+    const { edits } = (await post(server, `${path}/revise`, { chapterId: "c1", ...demoAi })).json();
+    const adopted = await post(server, `${path}/edits`, { editId: edits[0].id, action: "adopt", text: edits[0].suggestion });
+    expect(adopted.json().chapters[0].text).toContain("右撇子");
+
+    const file = await get(server, `${path}/export`);
+    expect(file.headers["content-disposition"]).toContain(encodeURIComponent("潮汐钟.txt"));
+    expect(file.body).toContain("右撇子");
+
+    const { archives } = (await get(server, `${path}/archives`)).json();
+    const restored = await post(server, `${path}/restore`, { archiveId: archives.at(-1).id });
+    expect(restored.json().chapters).toEqual(chapters);
+  });
+
+  test("没有同意之前，整理资料和改稿子都不会把稿子发出去", async () => {
+    const { server, sent } = spying();
+    await open(server);
+    for (const [action, body] of [["read", { chapterId: "c1" }], ["merge", {}], ["revise", { chapterId: "c1" }]] as const)
+      expect((await post(server, `${path}/${action}`, { ...body, ...realAi, agreedTo: "" })).statusCode).toBe(409);
+    expect(sent()).toBe(0);
+    expect((await post(server, `${path}/read`, { chapterId: "c1", ...realAi })).statusCode).toBe(200);
+    expect(sent()).toBe(1);
+  });
+
+  test("逐章整理用便宜的模型，找问题用最好的", async () => {
+    const server = buildServer({ env: { ANTHROPIC_API_KEY: "x" } });
+    const model = async (purpose?: string) => (await post(server, "/api/services/check", { service: "claude", purpose })).json().model;
+    expect(await model("read")).toBe("claude-haiku-5-5");
+    expect(await model()).toBe("claude-opus-5-6");
+  });
+
+  test("章节编号不能用来写到别的地方", async () => {
+    const bad = [{ id: "../../../外面", title: "一", text: "字" }];
+    expect((await post(buildServer(), "/api/books", { name: "书", chapters: bad })).statusCode).toBe(400);
+    expect((await post(buildServer(), "/api/books", { name: "../外面", chapters })).statusCode).toBe(200);
+    expect(readdirSync(books)).toEqual(["_外面"]);
+    expect((await get(buildServer(), "/api/books/..%2F..")).statusCode).toBe(400);
+  });
+
+  test("别的网页读不到书架，也改不了", async () => {
+    const server = buildServer();
+    await open(server);
+    const headers = { host: "evil.example.com:5210" };
+    expect((await server.inject({ url: path, headers })).statusCode).toBe(403);
+    expect((await post(server, `${path}/corrections`, {}, { origin: "https://evil.example.com" })).statusCode).toBe(403);
+  });
+
+  test("没有网络和密钥时，改资料、存档、导出都照常", async () => {
+    const server = buildServer({
+      choose: () => {
+        throw new AiError("连不上");
+      },
+    });
+    await open(server);
+    const added = await post(server, `${path}/corrections`, { op: "character", who: "母亲", to: "added" });
+    expect(added.json().story.characters).toMatchObject([{ name: "母亲", mine: true }]);
+    expect((await get(server, `${path}/export`)).statusCode).toBe(200);
   });
 });

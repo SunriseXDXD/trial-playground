@@ -1,38 +1,69 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import fastifyStatic from "@fastify/static";
 import Fastify from "fastify";
 import { z } from "zod";
 import { AiError, type Provider } from "../ai/complete.ts";
 import { mockProvider } from "../ai/mock.ts";
-import { chooseService, listServices, type ServiceOptions } from "../ai/services.ts";
+import { chooseService, listServices, type Purpose, type ServiceOptions } from "../ai/services.ts";
+import { openLibrary } from "../book.ts";
 import { UsageError } from "../errors.ts";
 import { formatDropped, runProbe } from "../probe/probe.ts";
+import { Change } from "../story.ts";
 
 const PAGE = fileURLToPath(new URL("../../dist/", import.meta.url));
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
+
+/** 作者还没同意发给这一家 */
+class NotAgreed extends Error {}
 
 const ServiceChoice = z.object({
   service: z.string().optional(),
   model: z.string().trim().min(1).optional(),
   baseURL: z.string().trim().min(1).optional(),
 });
-const FindQuestions = z.object({
-  /** 从开头到当前章，最后一章是当前章 */
-  chapters: z.array(z.object({ id: z.string().min(1), title: z.string(), text: z.string() })).min(1),
-  asked: z.array(z.string()),
+// 编号会用作文件名，标题占一行，所以都限定写法
+const Chapters = z.array(z.object({ id: z.string().regex(/^c\d+$/), title: z.string().regex(/^.*$/), text: z.string() })).min(1);
+const WithAi = z.object({
   service: ServiceChoice,
   /** 作者同意把稿子发到哪里。和实际要发的地方不一样，就不发送 */
   agreedTo: z.string(),
 });
+/** chapters：从开头到当前章，最后一章是当前章 */
+const FindQuestions = WithAi.extend({ chapters: Chapters, asked: z.array(z.string()) });
+const WithChapter = WithAi.extend({ chapterId: z.string() });
+const OpenBook = z.object({ name: z.string(), chapters: Chapters, mode: z.enum(["ask", "update", "copy"]).optional() });
+const SettleEdit = z.object({ editId: z.string() }).and(
+  z.discriminatedUnion("action", [
+    z.object({ action: z.literal("adopt"), text: z.string().max(10_000) }),
+    z.object({ action: z.literal("keep") }),
+    z.object({ action: z.literal("undo") }),
+  ]),
+);
 
-type Choose = (options: ServiceOptions) => { provider: Provider; model: string };
-type Settings = { env?: NodeJS.ProcessEnv; choose?: Choose };
+type Choose = (options: ServiceOptions, purpose: Purpose) => { provider: Provider; model: string };
+type Settings = { env?: NodeJS.ProcessEnv; choose?: Choose; books?: string };
 
-/** 只给这台电脑上的页面用的服务。不写日志，稿子不落盘。 */
-export function buildServer({ env = process.env, choose = (options) => chooseService(options, env) }: Settings = {}) {
+/** 书默认放在用户文件夹下的“试错娱乐场”里。不放“文档”，那里常会自动同步到网盘 */
+const defaultBooks = (env: NodeJS.ProcessEnv) => env.TRIAL_PLAYGROUND_BOOKS || join(homedir(), "试错娱乐场");
+
+/** 只给这台电脑上的页面用的服务。不写日志。 */
+export function buildServer({
+  env = process.env,
+  choose = (options, purpose) => chooseService(options, env, purpose),
+  books = defaultBooks(env),
+}: Settings = {}) {
   const server = Fastify({ bodyLimit: 20 * 1024 * 1024 });
-  const pick: Choose = (options) =>
-    options.service === "demo" ? { provider: mockProvider(), model: "演示数据" } : choose(options);
+  const library = openLibrary(books);
+  const pick: Choose = (options, purpose) =>
+    options.service === "demo" ? { provider: mockProvider(), model: "演示数据" } : choose(options, purpose);
+  /** 作者同意过，才拿得到能发送稿子的服务商 */
+  const agreed = ({ service, agreedTo }: z.infer<typeof WithAi>, purpose: Purpose): Provider => {
+    const { provider } = pick(service, purpose);
+    if (agreedTo !== provider.destination) throw new NotAgreed(`稿子会发给 ${provider.destination}，还没有得到你的同意，什么都没有发送。`);
+    return provider;
+  };
 
   server.addHook("onRequest", async (request, reply) => {
     // 页面自己也不能连接任何其他服务器
@@ -41,6 +72,7 @@ export function buildServer({ env = process.env, choose = (options) => chooseSer
         "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "referrer-policy": "no-referrer",
       "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin",
     });
     // 别的网页可以偷偷向本机发请求，或把自己的域名指到本机，所以 Host 和 Origin 都要核对
     const { host = "", origin } = request.headers;
@@ -50,6 +82,7 @@ export function buildServer({ env = process.env, choose = (options) => chooseSer
   });
 
   server.setErrorHandler((error, _request, reply) => {
+    if (error instanceof NotAgreed) return reply.code(409).send({ message: error.message });
     if (error instanceof AiError) return reply.code(502).send({ message: `这次没成功，稿子没有受影响。原因：${error.message}。` });
     if (error instanceof UsageError || error instanceof RangeError) return reply.code(400).send({ message: error.message });
     const status = error instanceof z.ZodError ? 400 : ((error as { statusCode?: number }).statusCode ?? 500);
@@ -61,17 +94,14 @@ export function buildServer({ env = process.env, choose = (options) => chooseSer
   server.get("/api/services", async () => ({ services: listServices(env) }));
 
   server.post("/api/services/check", async (request) => {
-    const { provider, model } = pick(ServiceChoice.parse(request.body));
+    const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "read"]).optional() }).parse(request.body);
+    const { provider, model } = pick(choice, purpose ?? "think");
     return { destination: provider.destination, model };
   });
 
-  server.post("/api/questions", async (request, reply) => {
-    const { chapters, asked, service, agreedTo } = FindQuestions.parse(request.body);
-    const { provider } = pick(service);
-    if (agreedTo !== provider.destination)
-      return reply.code(409).send({ message: `还没有同意把稿子发给 ${provider.destination}，什么都没有发送。` });
-
-    const { questions, dropped, replies } = await runProbe(chapters, provider, asked);
+  server.post("/api/questions", async (request) => {
+    const { chapters, asked, ...ai } = FindQuestions.parse(request.body);
+    const { questions, dropped, replies } = await runProbe(chapters, agreed(ai, "think"), asked);
     const sum = (key: "inputTokens" | "outputTokens") => replies.reduce((total, r) => total + r[key], 0);
     return {
       questions,
@@ -80,6 +110,47 @@ export function buildServer({ env = process.env, choose = (options) => chooseSer
       calls: replies.length,
       tokens: sum("inputTokens") + sum("outputTokens"),
     };
+  });
+
+  type Book = { Params: { id: string } };
+  server.get("/api/books", async () => ({ folder: library.root, books: await library.list() }));
+  server.post("/api/books", async (request) => {
+    const { name, chapters, mode } = OpenBook.parse(request.body);
+    return library.create(name, chapters, mode);
+  });
+  server.get<Book>("/api/books/:id", async ({ params }) => library.view(params.id));
+
+  // 这三个会调用 AI
+  server.post<Book>("/api/books/:id/read", async ({ params, body }) => {
+    const { chapterId, ...ai } = WithChapter.parse(body);
+    return library.read(params.id, chapterId, agreed(ai, "read"));
+  });
+  server.post<Book>("/api/books/:id/merge", async ({ params, body }) => library.merge(params.id, agreed(WithAi.parse(body), "read")));
+  server.post<Book>("/api/books/:id/revise", async ({ params, body }) => {
+    const { chapterId, ...ai } = WithChapter.parse(body);
+    return library.revise(params.id, chapterId, agreed(ai, "think"));
+  });
+
+  server.post<Book>("/api/books/:id/corrections", async ({ params, body }) => library.correct(params.id, Change.parse(body)));
+  server.post<Book>("/api/books/:id/dismiss", async ({ params, body }) =>
+    library.dismiss(params.id, z.object({ correctionId: z.string() }).parse(body).correctionId),
+  );
+  server.post<Book>("/api/books/:id/edits", async ({ params, body }) => {
+    const { editId, ...decision } = SettleEdit.parse(body);
+    return library.settleEdit(params.id, editId, decision);
+  });
+  server.post<Book>("/api/books/:id/edits/all", async ({ params, body }) =>
+    library.adoptAll(params.id, z.object({ correctionId: z.string() }).parse(body).correctionId),
+  );
+
+  server.get<Book>("/api/books/:id/archives", async ({ params }) => ({ archives: await library.archives(params.id) }));
+  server.post<Book>("/api/books/:id/restore", async ({ params, body }) =>
+    library.restore(params.id, z.object({ archiveId: z.string() }).parse(body).archiveId),
+  );
+  server.get<Book>("/api/books/:id/export", async ({ params }, reply) => {
+    const text = await library.exportText(params.id);
+    const name = encodeURIComponent(`${params.id}.txt`);
+    return reply.type("text/plain; charset=utf-8").header("content-disposition", `attachment; filename*=UTF-8''${name}`).send(text);
   });
 
   server.register(fastifyStatic, { root: PAGE });
