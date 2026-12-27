@@ -168,6 +168,36 @@ describe("引导循环", () => {
     expect((await post(server, PUSH, { questionId, kind: "write", ...realAi })).statusCode).toBe(400);
   });
 
+  test("比较、影响检查、采用；没写理由或没写依据时不能决定去留", async () => {
+    const { server, sent } = spying();
+    await openBook(server);
+    const { branch } = (await post(server, `${bookPath}/branches`, { branch: "main", title: "甲", chapterId: "c1" })).json();
+    const was = fingerprint(chapters[0]!);
+    await post(server, `${bookPath}/save`, { branch, chapters: [{ ...chapters[0]!, text: "全新的开头。", was }] });
+    const compared = await get(server, `${bookPath}/branches/compare?branch=${branch}`);
+    expect(compared.json()).toMatchObject({ into: "main", steps: [{ id: "c1", how: "change" }], impact: { chapterIds: ["c2", "c3"] } });
+    const { stamp } = compared.json();
+
+    const { agreedTo, service } = real;
+    const impact = { branch, chapterId: "c2", stamp, service };
+    expect((await post(server, `${bookPath}/branches/impact`, { ...impact, agreedTo: "" })).statusCode).toBe(409);
+    expect(sent()).toBe(0);
+    const checked = await post(server, `${bookPath}/branches/impact`, { ...impact, agreedTo });
+    expect(checked.json()).toMatchObject({ calls: 1, comparison: { impact: { notes: [{ chapterId: "c2", type: "conflict" }] } } });
+
+    for (const action of ["adopt", "park", "wither"])
+      for (const why of [{}, { basis: "self" }, { reason: "好" }, { basis: "self", reason: " " }, { basis: "别的", reason: "好" }]) {
+        const refused = await post(server, `${bookPath}/branches/${action}`, { branch, stamp, choices: {}, ...why });
+        expect(refused.statusCode).toBe(400);
+      }
+    expect((await get(server, bookPath)).json().branches[0].status).toBe("seed");
+    const why = { basis: "self", reason: "更像她" };
+    expect((await post(server, `${bookPath}/branches/adopt`, { branch, stamp: "旧的", choices: {}, ...why })).statusCode).toBe(409);
+    const adopted = await post(server, `${bookPath}/branches/adopt`, { branch, stamp, choices: {}, ...why });
+    expect(adopted.json()).toMatchObject({ branch: "main", chapters: [{ text: "全新的开头。" }, {}, {}], branches: [{ status: "adopted" }] });
+    expect((await post(server, `${bookPath}/branches/wither`, { branch, ...why })).json().branches[0]).toMatchObject({ status: "dead", reason: "更像她" });
+  });
+
   test("从问题开枝；开第 4 颗种子返回 409，搁置一条之后可以再开", async () => {
     const server = buildServer();
     await openBook(server);
@@ -185,7 +215,7 @@ describe("引导循环", () => {
     const refused = await fork("丁");
     expect(refused.statusCode).toBe(409);
     expect(refused.json().message).toContain("「甲」「乙」「丙」");
-    expect((await post(server, `${bookPath}/branches/park`, { branch, reason: "先放一放" })).json().branches[2]).toMatchObject({ status: "parked" });
+    expect((await post(server, `${bookPath}/branches/park`, { branch, basis: "self", reason: "先放一放" })).json().branches[2]).toMatchObject({ status: "parked" });
     expect((await fork("丁")).statusCode).toBe(200);
     expect((await post(server, `${bookPath}/branches/unpark`, { branch })).statusCode).toBe(409);
     expect((await post(server, `${QUESTIONS}/skip`, { questionId })).json().questions[0].status).toBe("answered");
@@ -233,6 +263,7 @@ describe("书和故事资料", () => {
     const server = buildServer({ env: { ANTHROPIC_API_KEY: "x" } });
     const model = async (purpose?: string) => (await post(server, "/api/services/check", { service: "claude", purpose })).json().model;
     expect(await model("read")).toBe("claude-haiku-5-5");
+    expect(await model("check")).toBe("claude-sonnet-5-6");
     expect(await model()).toBe("claude-opus-5-6");
   });
 
@@ -264,7 +295,7 @@ describe("书和故事资料", () => {
     expect((await post(server, `${path}/corrections`, {}, { origin: "https://evil.example.com" })).statusCode).toBe(403);
   });
 
-  test("没有网络和密钥时，写作、开枝、切换、改资料、存档、导出都照常", async () => {
+  test("没有网络和密钥时，写作、开枝、切换、采用、改资料、存档、导出都照常", async () => {
     const server = buildServer({
       choose: () => {
         throw new AiError("连不上");
@@ -283,6 +314,10 @@ describe("书和故事资料", () => {
     const file = await get(server, `${path}/export?branch=${forked.branch}`);
     expect(file.headers["content-disposition"]).toContain(encodeURIComponent("潮汐钟（试试）.txt"));
     expect(file.body).toContain("第四章");
+
+    const { stamp } = (await get(server, `${path}/branches/compare?branch=${forked.branch}`)).json();
+    const adopting = { branch: forked.branch, stamp, choices: {}, basis: "self", reason: "就写第四章" };
+    expect((await post(server, `${path}/branches/adopt`, adopting)).json().chapters).toHaveLength(4);
 
     const added = await post(server, `${path}/corrections`, { op: "character", who: "母亲", to: "added" });
     expect(added.json().story.characters).toMatchObject([{ name: "母亲", mine: true }]);

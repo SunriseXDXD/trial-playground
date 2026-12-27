@@ -6,6 +6,9 @@ import type { Question } from "./tree.ts";
 /** 对白和引用都用这些引号 */
 const QUOTED = /[“"「『]([^“”"「」『』]*)[”"」』]/g;
 
+/** 引号里有没有作者没写过的话。given 是作者自己写的，引用里面的字不算写对白 */
+export const hasDialogue = (text: string, given: string[]) => [...text.matchAll(QUOTED)].some(([, inside]) => !given.some((own) => own.includes(inside!)));
+
 /**
  * 检查 AI 给的一句提示，返回不合格的原因。
  * given 是作者自己的问题、答案和原文：引用里面的字不算写对白
@@ -15,7 +18,7 @@ export function checkPush(text: string, given: string[], before: string[]): stri
   if (push === "") return "是空的";
   if (/\n/.test(push)) return "只能有一句，不能换行";
   if ([...push].length > MAX_PUSH_CHARS) return `超过了 ${MAX_PUSH_CHARS} 个字`;
-  if ([...push.matchAll(QUOTED)].some(([, inside]) => !given.some((own) => own.includes(inside!)))) return "不能写对白";
+  if (hasDialogue(push, given)) return "不能写对白";
   if (before.some((old) => isRepeat(old, push))) return "和已经给过的提示重复";
   return null;
 }

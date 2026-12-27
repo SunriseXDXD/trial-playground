@@ -260,12 +260,12 @@ describe("种子和活枝", () => {
     const id = await book();
     await seeds(id, "甲", "乙", "丙");
     const [first] = (await shelf.library.view(id)).branches;
-    await expect(shelf.library.park(id, first!.id, "  ")).rejects.toThrow("理由");
-    const parked = (await shelf.library.park(id, first!.id, " 先想清楚弟弟的动机 ")).branches[0]!;
+    await expect(shelf.library.park(id, first!.id, { basis: "self", reason: "  " })).rejects.toThrow("理由");
+    const parked = (await shelf.library.park(id, first!.id, { basis: "self", reason: " 先想清楚弟弟的动机 " })).branches[0]!;
     expect(parked).toMatchObject({ status: "parked", reason: "先想清楚弟弟的动机" });
     await seeds(id, "丁");
     await expect(shelf.library.unpark(id, first!.id)).rejects.toThrow(NotYetError);
-    await shelf.library.park(id, (await shelf.library.view(id)).branches[1]!.id, "不想写了");
+    await shelf.library.park(id, (await shelf.library.view(id)).branches[1]!.id, { basis: "self", reason: "不想写了" });
     expect((await shelf.library.unpark(id, first!.id)).branches[0]).toMatchObject({ status: "seed", reason: null });
     // 搁置的枝条照样能打开看
     expect((await shelf.library.open(id, (await shelf.library.view(id)).branches[1]!.id)).chapters).toEqual(chapters);
@@ -279,7 +279,7 @@ describe("种子和活枝", () => {
     const nodes = tree.nodes.map(({ status, answer, hint, decision, ...old }: Record<string, unknown>, i: number) => ({ ...old, written: i * 300 }));
     writeFileSync(file, JSON.stringify({ ...tree, nodes }));
     expect((await shelf.library.view(id)).branches).toMatchObject([
-      { status: "seed", answer: null, hint: null, reason: null },
+      { status: "seed", answer: null, hint: null, reason: null, basis: null },
       { status: "alive", written: 300 },
     ]);
   });

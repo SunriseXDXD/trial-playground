@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { type Changed, changedSince, type Choice, planAdoption, settle, type Step, type Versions } from "./adopt.ts";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
-import { buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
+import { buildImpactRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
 import {
   ARCHIVE_EVERY,
   MAIN,
   MAX_ANSWER_CHARS,
   MAX_BRANCH_NAME,
+  MAX_IMPACT_CHAPTERS,
   MAX_OWN_QUESTION,
   MAX_PUSHES,
   MAX_REVISE_CHAPTERS,
@@ -17,11 +19,13 @@ import {
 import { countWords, writtenChars } from "./diff.ts";
 import { NotYetError, UsageError } from "./errors.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
+import { chaptersAfter, checkImpact, describeSteps, Impact, type ImpactNote } from "./impact.ts";
 import { pushAnswer } from "./push.ts";
+import { checkQuote } from "./quotes.ts";
 import { type DropReason, findQuestions } from "./questions.ts";
 import { candidateChapters, checkRevisions, Edit, reanchor, replaceIn } from "./revise.ts";
 import { findNames, namesOf } from "./names.ts";
-import { MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
+import { ImpactAnswer, type ImpactItem, MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
 import {
   addCorrection,
   type Change,
@@ -44,6 +48,7 @@ import {
   fork,
   hashOf,
   isBook,
+  lastShared,
   listArchives,
   readChapters,
   readData,
@@ -59,7 +64,7 @@ import {
   type BranchView,
   EMPTY_TREE,
   grow,
-  lineage,
+  heardOn,
   needSeedRoom,
   NO_PROGRESS,
   Progress,
@@ -67,7 +72,9 @@ import {
   type Question,
   questionsOf,
   refOf,
+  targetOf,
   Tree,
+  type Why,
 } from "./tree.ts";
 
 /** 页面看到的一本书 */
@@ -108,6 +115,23 @@ export type Arrangement =
 export type EditAction = { action: "adopt"; text: string } | { action: "keep" } | { action: "undo" };
 /** 从现在的样子开一条枝。从问题开枝时，写明是哪个问题、选中了哪句提示 */
 export type Forking = { branch: string; title: string; chapterId: string; questionId?: string; hint?: string };
+/** 一条枝和开枝时、和上一级现在的比较 */
+export type Comparison = {
+  branch: string;
+  /** 采用的话并到哪里；主稿是 "main" */
+  into: string;
+  /** 比较的是哪一份内容。采用时要带上，免得采用了作者没看过的 */
+  stamp: string;
+  /** 和开枝时相比改过的章节 */
+  changed: Changed[];
+  /** 调整过原有章节的顺序 */
+  moved: boolean;
+  /** 采用的话，上一级哪几章会变 */
+  steps: Step[];
+  /** 影响检查。chapterIds 是下一次要查的几章，more 是之后还剩几章；cut：改动太长，只带前面的去查 */
+  impact: { chapterIds: string[]; more: number; checked: string[]; notes: ImpactNote[]; cut: boolean };
+};
+export type Adopting = Why & { branch: string; stamp: string; choices: Record<string, Choice> };
 /** look：只看看是不是新书，不写入。ask：内容不一样时先问作者 */
 export type OpenMode = "look" | "ask" | "update" | "copy";
 
@@ -365,6 +389,7 @@ export function openLibrary(root: string) {
       branches: branchesOf(tree).map(grow).map(({ id, parentId, title, startChapterId, status, answer, hint, decision, written, savedAt }) => ({
         ...{ id, parentId, title, startChapterId, status, answer, hint, written, savedAt },
         reason: decision?.reason ?? null,
+        basis: decision?.basis ?? null,
       })),
       questions: questionsOf(tree),
       chapters,
@@ -426,12 +451,12 @@ export function openLibrary(root: string) {
   }
 
   /** 先把现在的样子存档，再改稿子，改完再存一次 */
-  async function change(state: State, message: string, work: () => void): Promise<void> {
+  async function change(state: State, message: string, work: () => void, from?: string): Promise<void> {
     await archive(state.book, "改动之前");
     work();
     writeChapters(state.book, state.chapters);
     save(state);
-    await archive(state.book, message);
+    await archive(state.book, message, from);
   }
 
   /** 页面以为自己在写哪条枝。别的窗口切换过，就不能往现在这条上写 */
@@ -460,6 +485,88 @@ export function openLibrary(root: string) {
     if (!branch) throw new UsageError("找不到这条枝。请刷新页面再试。");
     return branch;
   };
+  /** 作者对一条枝的决定，理由不能空着 */
+  function decide(state: State, id: string, status: "adopted" | "dead" | "parked", { basis, reason }: Why): Tree {
+    const branch = branchOf(state, id);
+    const text = reason.trim().replace(/\s+/g, " ");
+    if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句理由，最多 ${MAX_ANSWER_CHARS} 个字。以后回来看，才知道当时怎么想的。`);
+    const was = branch.status === "seed" || branch.status === "alive" ? grow(branch).status : branch.decision?.was;
+    const decision = { basis, reason: text, readingIds: [], at: new Date().toISOString(), was: was as "seed" | "alive" | undefined };
+    return amend(state.tree, "branch", id, { status, decision });
+  }
+
+  /** 一条枝和它的上一级，现在各是什么样子 */
+  async function versionsOf({ book, tree, chapters }: State, branch: Branch): Promise<Versions & { into: string; stamp: string }> {
+    const into = targetOf(tree, branch.id);
+    const now = (id: string) => (id === tree.current ? chapters : chaptersAt(book, refOf(id)));
+    const shared = await lastShared(book, refOf(into), refOf(branch.id));
+    const commits = [...new Set([branch.baseCommit, shared])];
+    const [up, mine, ...bases] = await Promise.all([now(into), now(branch.id), ...commits.map((commit) => chaptersAt(book, commit))]);
+    return { bases, up: up!, mine: mine!, into, stamp: hashOf(JSON.stringify([into, up, mine])) };
+  }
+  const impactName = (branch: string) => `impact/${branch}.json`;
+  /** 采用之后，查到的几处还要留着给作者看，不再跟着内容作废 */
+  const KEPT = "adopted";
+  const readImpact = (book: string, branch: string, stamp: string): Impact => {
+    const saved = readData<Impact | null>(book, impactName(branch), Impact, null);
+    return saved?.stamp === stamp ? saved : { stamp, checked: [], notes: [] };
+  };
+  /** 主稿或某条枝的故事资料 */
+  function storyOn(state: State, id: string, chapters: Chapter[]): Story {
+    if (id === state.tree.current) return state.story;
+    const found = { extracts: new Map<string, Extract>(), read: { ...readData(state.book, `branches/${id}.json`, Progress, NO_PROGRESS).read } };
+    findExtracts(state.book, chapters, found);
+    return compose({ ...state, chapters, ...found });
+  }
+  async function compare(state: State, id: string): Promise<Comparison> {
+    const branch = branchOf(state, id);
+    const { into, stamp, ...versions } = await versionsOf(state, branch);
+    const { chapters: changed, moved } = changedSince(versions.bases[0]!, versions.mine);
+    const steps = planAdoption(versions);
+    const done = branch.status === "adopted";
+    const { checked, notes } = readImpact(state.book, id, done ? KEPT : stamp);
+    const left = done ? [] : chaptersAfter(versions, steps, storyOn(state, into, versions.up)).filter((c) => !checked.includes(c));
+    // 作者已经改掉的那几句不再列
+    const still = notes.flatMap((note) => {
+      const text = versions.up.find((c) => c.id === note.chapterId)?.text ?? "";
+      if (text.startsWith(note.quote.text, note.quote.start)) return [note];
+      const quote = checkQuote(text, note.quote.text);
+      return quote ? [{ ...note, quote }] : [];
+    });
+    const impact = {
+      chapterIds: left.slice(0, MAX_IMPACT_CHAPTERS),
+      more: Math.max(left.length - MAX_IMPACT_CHAPTERS, 0),
+      ...{ checked, notes: still, cut: describeSteps(steps).cut },
+    };
+    return { branch: id, into, stamp, changed, moved, steps, impact };
+  }
+  const sameAsSeen = (now: string, seen: string) => {
+    if (now !== seen) throw new NotYetError("看过之后，稿子又变了。请再看一遍，再决定要不要采用。");
+  };
+
+  /** 这几章整章换成枝条上的：整理结果、改法和查到哪里，也用枝条上的 */
+  function takeOver(state: State, chapters: Chapter[], taken: string[], { edits, read, reviews }: Progress): void {
+    const took = new Set(taken);
+    const times = new Map(state.corrections.map((c) => [c.id, c.at]));
+    const theirs = edits.filter((e) => took.has(e.chapterId) && (e.status !== "open" || times.get(e.correctionId) === reviews[e.correctionId]?.at));
+    const ids = new Set(theirs.map((e) => e.id));
+    state.edits = [...state.edits.filter((e) => !took.has(e.chapterId) && !ids.has(e.id)), ...theirs];
+    state.corrections = state.corrections.map((c) => {
+      const there = reviews[c.id];
+      const seen = there?.at === c.at ? there.checked.filter((i) => took.has(i)) : [];
+      return { ...c, checked: [...c.checked.filter((i) => !took.has(i)), ...seen] };
+    });
+    for (const id of taken) {
+      if (read[id]) state.read[id] = read[id];
+      else delete state.read[id];
+    }
+    state.chapters = chapters;
+    findExtracts(state.book, chapters, state);
+    follow(state);
+    state.story = compose(state);
+    refreshRenames(state);
+  }
+
   /** 作者先答，AI 后说 */
   function needAnswer(question: Question): string {
     if (question.answer === null) throw new NotYetError("先写下你自己的答案，再往下走。");
@@ -819,9 +926,7 @@ export function openLibrary(root: string) {
       const fresh = new Set(chapters.filter((c) => state.extracts.has(c.id) && !isStale(state, c)).map((c) => c.id));
       // 资料只写到这一章为止，后面的事不能提前说出来
       const story = storyText(compose({ ...state, chapters }), fresh);
-      const line = lineage(state.tree, branch);
-      const before = questionsOf(state.tree).filter((q) => line.includes(q.parentId)).map((q) => q.question);
-      const { questions, dropped, replies } = await findQuestions(chapters, provider, before, { fresh, story: state.story }, story);
+      const { questions, dropped, replies } = await findQuestions(chapters, provider, heardOn(state.tree, branch), { fresh, story: state.story }, story);
       return exclusive(async () => {
         const now = await open(id);
         const createdAt = new Date().toISOString();
@@ -885,22 +990,85 @@ export function openLibrary(root: string) {
       });
     },
 
+    /** 比较一条枝和开枝时、和上一级现在的样子。不改动任何东西 */
+    compare: (id: string, branch: string): Promise<Comparison> => exclusive(async () => compare(await open(id), branch)),
+
+    /** 影响检查：看后文的一章和这条枝对不对得上。只提醒，不改稿子 */
+    async impact(id: string, { branch, chapterId, stamp }: { branch: string; chapterId: string; stamp: string }, provider: Provider): Promise<{ comparison: Comparison; calls: number }> {
+      const { before, chapter } = await exclusive(async () => {
+        const state = await open(id);
+        const before = await compare(state, branch);
+        const chapters = before.into === state.tree.current ? state.chapters : await chaptersAt(state.book, refOf(before.into));
+        return { before, chapter: chapters.find((c) => c.id === chapterId) };
+      });
+      sameAsSeen(before.stamp, stamp);
+      if (!chapter || !before.impact.chapterIds.includes(chapterId)) return { comparison: before, calls: 0 };
+
+      const change = describeSteps(before.steps).text;
+      const items: ImpactItem[] = [];
+      let calls = 0;
+      for (const text of splitLong(chapter.text)) {
+        const { value, replies } = await complete(provider, buildImpactRequest(change, { ...chapter, text }), ImpactAnswer);
+        items.push(...value.items);
+        calls += callsOf(replies);
+      }
+      return exclusive(async () => {
+        const state = await open(id);
+        sameAsSeen((await compare(state, branch)).stamp, stamp);
+        const { checked, notes } = readImpact(state.book, branch, stamp);
+        const found = checkImpact(items, chapter);
+        writeData(state.book, impactName(branch), { stamp, checked: [...new Set([...checked, chapterId])], notes: [...notes.filter((n) => n.chapterId !== chapterId), ...found] });
+        return { comparison: await compare(state, branch), calls };
+      });
+    },
+
+    /** 把一条枝并进上一级，然后停在上一级上。被换掉的旧内容在它的存档里 */
+    adopt: (id: string, { branch, stamp, choices, ...why }: Adopting) =>
+      exclusive(async () => {
+        const before = await open(id);
+        decide(before, branch, "adopted", why); // 理由没写，后面都不做
+        const { title } = branchOf(before, branch);
+        const versions = await versionsOf(before, branchOf(before, branch));
+        const { into, up } = versions;
+        sameAsSeen(versions.stamp, stamp);
+        const { chapters, taken } = settle(versions, choices);
+        if (JSON.stringify(chapters) === JSON.stringify(up)) throw new UsageError(`「${title}」和上一级没有不同，没有可以采用的。`);
+
+        if (before.tree.current !== into) await move(before, into);
+        const state = await open(id);
+        const progress = readData(state.book, `branches/${branch}.json`, Progress, NO_PROGRESS);
+        const adopting = () => {
+          takeOver(state, chapters, taken, progress);
+          plant(state, decide(state, branch, "adopted", why));
+        };
+        await change(state, `采用枝条：${title}`, adopting, refOf(branch));
+        writeData(state.book, impactName(branch), { ...readImpact(state.book, branch, stamp), stamp: KEPT });
+        return show(id);
+      }),
+
     /** 以后再写。要写一句理由，过一阵子回来才知道当时怎么想的 */
-    park: (id: string, branch: string, reason: string) =>
+    park: (id: string, branch: string, why: Why) =>
       exclusive(async () => {
         const state = await open(id);
-        branchOf(state, branch);
-        const text = reason.trim().replace(/\s+/g, " ");
-        if (text === "" || text.length > MAX_ANSWER_CHARS) throw new UsageError(`写一句搁置的理由，最多 ${MAX_ANSWER_CHARS} 个字。`);
-        plant(state, amend(state.tree, "branch", branch, { status: "parked", decision: { reason: text, at: new Date().toISOString() } }));
+        plant(state, decide(state, branch, "parked", why));
         return present(id, state);
       }),
+    /** 这次不用，留作枯枝。字都留着 */
+    wither: (id: string, branch: string, why: Why) =>
+      exclusive(async () => {
+        const state = await open(id);
+        plant(state, decide(state, branch, "dead", why));
+        return present(id, state);
+      }),
+    /** 恢复搁置的、枯掉的或采用过的枝条，重新算进来 */
     unpark: (id: string, branch: string) =>
       exclusive(async () => {
         const state = await open(id);
         const parked = branchOf(state, branch);
-        if (parked.status === "parked") {
-          const back = grow({ ...parked, status: "seed", decision: null });
+        if (parked.decision) {
+          // 正在写的这一条，字数要现数，树上记的是上次离开时的
+          const written = branch === state.tree.current ? await writtenOn(state.book, state.tree, state.chapters) : parked.written;
+          const back = grow({ ...parked, written, status: parked.decision.was ?? "seed", decision: null });
           if (back.status === "seed") needSeedRoom(state.tree);
           plant(state, amend(state.tree, "branch", branch, back));
         }

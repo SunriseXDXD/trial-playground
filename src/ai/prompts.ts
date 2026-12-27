@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PUSH_NAMES } from "../config.ts";
 import type { Extract } from "../extract.ts";
 import { fitChapters, type Known } from "../manuscript.ts";
-import { GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
+import { FindImpact, GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
 import type { Names } from "../story.ts";
 import type { Chapter } from "../text.ts";
 import type { PushKind, Question } from "../tree.ts";
@@ -91,6 +91,17 @@ export function buildPushRequest({ question, answer, quotes, pushes }: Pick<Ques
     }),
     schema: PushText,
     example: { text: "只有一句的提示" },
+  };
+}
+
+/** 影响检查：看后文的一章，和 changedPassages 说的改动对不对得上 */
+export function buildImpactRequest(changedPassages: string, chapter: Chapter): AiRequest {
+  return {
+    task: "impact",
+    system: load("系统"),
+    user: fill(load("影响检查"), { changedPassages, chapter: wrap(chapter) }),
+    schema: FindImpact,
+    example: { items: [{ type: "conflict", quote: "照抄的原文", note: "……" }] },
   };
 }
 

@@ -1,4 +1,4 @@
-import type { GapCandidate, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
+import type { GapCandidate, ImpactItem, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
 import type { AiRequest, Provider } from "./complete.ts";
 
 // 固定数据，内容对应 fixtures/潮汐钟.txt。最后两条是故意放的坏回答，用来确认它们会被拦下。
@@ -76,8 +76,22 @@ const CHAPTERS: Record<string, ReadAnswer> = {
   },
 };
 
+const titleIn = (prompt: string) => prompt.match(/<chapter id="[^"]*" title="([^"]*)">/)?.[1] ?? "";
+
+/** 影响检查。每章最后一条的原文是编的，用来确认它会被拦下 */
+const IMPACTS: Record<string, ImpactItem[]> = {
+  "第二章 台风": [
+    { type: "conflict", quote: "阿照右手握着铅笔", note: "前面改过以后，他用哪只手可能对不上" },
+    { type: "broken_thread", quote: "他把信翻出来又看了一遍", note: "信已经不在那里了" },
+  ],
+  "第三章 考试": [
+    { type: "broken_thread", quote: "“家里的琴多久没调了？”", note: "问到了琴，而琴里的东西已经改了" },
+    { type: "needs_setup", quote: "她从琴箱里取出那封信", note: "前面没有交代信在琴箱里" },
+  ],
+};
+
 function read(prompt: string): ReadAnswer {
-  const title = prompt.match(/<chapter id="[^"]*" title="([^"]*)">/)?.[1] ?? "";
+  const title = titleIn(prompt);
   return CHAPTERS[title] ?? { summary: { happened: "", changed: "" }, characters: [], threads: [] };
 }
 
@@ -118,6 +132,7 @@ function answer({ task, user }: AiRequest): object {
   if (task === "read") return read(user);
   if (task === "merge") return merge(user);
   if (task === "push") return push(user);
+  if (task === "impact") return { items: IMPACTS[titleIn(user)] ?? [] };
   return { items: task === "revise" ? revise(user) : GAPS };
 }
 

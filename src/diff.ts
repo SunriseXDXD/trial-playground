@@ -85,3 +85,71 @@ export function writtenChars(before: Chapter[], after: Chapter[]): number {
     return total + (count >= own.size * SAME_PARAGRAPH ? addedChars(gone[best] ?? "", line) : countWords(line));
   }, 0);
 }
+
+/** 一段的变化。changed 是同一段里改了几个字 */
+export type Passage = { kind: DiffPart["kind"]; text: string } | { kind: "changed"; parts: DiffPart[] };
+
+const MAX_CELLS = 16_000_000; // 两边都有四千段又全不一样时，不再逐段对齐
+const NEARBY = 20; // 改写过的一段，只在附近几段里找它原来的样子
+
+/** 是不是同一段改写的：短的那一段，有一半以上的字还连在一起 */
+function isRewrite(before: string, after: string): boolean {
+  const [a, b] = [pairs(before), pairs(after)];
+  const least = Math.min(a.size, b.size);
+  return least >= 4 && before.length * after.length < TOO_LONG && a.intersection(b).size >= least / 2;
+}
+
+/** 按段落比较两份正文，空行和段首的缩进不算 */
+export function diffParagraphs(before: string, after: string): Passage[] {
+  const lines = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+  const [a, b] = [lines(before), lines(after)];
+  let [head, tail] = [0, 0];
+  const limit = Math.min(a.length, b.length);
+  while (head < limit && a[head] === b[head]) head++;
+  while (tail < limit - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const kept = (from: number, to: number) => b.slice(from, to).map((text): Passage => ({ kind: "same", text }));
+  const middle = align(a.slice(head, a.length - tail), b.slice(head, b.length - tail));
+  return [...kept(0, head), ...middle, ...kept(b.length - tail, b.length)];
+}
+
+function align(a: string[], b: string[]): Passage[] {
+  if (a.length * b.length > MAX_CELLS) return rewritten(a, b);
+  const common = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--)
+    for (let j = b.length - 1; j >= 0; j--)
+      common[i]![j] = a[i] === b[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+
+  const passages: Passage[] = [];
+  let [i, j, fromA, fromB] = [0, 0, 0, 0];
+  const flush = () => passages.push(...rewritten(a.slice(fromA, i), b.slice(fromB, j)));
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      flush();
+      passages.push({ kind: "same", text: b[j]! });
+      [fromA, fromB] = [++i, ++j];
+    } else if (common[i + 1]![j]! >= common[i]![j + 1]!) i++;
+    else j++;
+  }
+  [i, j] = [a.length, b.length];
+  flush();
+  return passages;
+}
+
+/** 一段对不上的地方：能认出是改写的配成一对，其余的先列删掉的，再列新加的 */
+function rewritten(gone: string[], fresh: string[]): Passage[] {
+  const passages: Passage[] = [];
+  let next = 0;
+  let waiting: Passage[] = [];
+  for (const text of fresh) {
+    const near = gone.slice(next, next + NEARBY).findIndex((old) => isRewrite(old, text));
+    if (near < 0) {
+      waiting.push({ kind: "added", text });
+      continue;
+    }
+    passages.push(...gone.slice(next, next + near).map((old): Passage => ({ kind: "removed", text: old })), ...waiting);
+    passages.push({ kind: "changed", parts: diffChars(gone[next + near]!, text) });
+    waiting = [];
+    next += near + 1;
+  }
+  return [...passages, ...gone.slice(next).map((old): Passage => ({ kind: "removed", text: old })), ...waiting];
+}

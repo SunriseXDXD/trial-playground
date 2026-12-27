@@ -63,8 +63,8 @@ export function writeChapters(book: string, chapters: Chapter[], before = isBook
   for (const id of old.keys()) fs.rmSync(join(dir, chapterFile(id)));
 }
 
-/** 存档。没有改动时不产生空存档 */
-export async function archive(book: string, message: string): Promise<void> {
+/** 存档。没有改动时不产生空存档。from：采用枝条时，内容还来自哪条线 */
+export async function archive(book: string, message: string, from?: string): Promise<void> {
   const at = { fs, dir: manuscript(book) };
   if (!fs.existsSync(join(at.dir, ".git"))) await git.init({ ...at, defaultBranch: "main" });
 
@@ -83,7 +83,16 @@ export async function archive(book: string, message: string): Promise<void> {
   const [order, ...rest] = files;
   const folder = await git.writeTree({ ...at, tree: rest.map(({ path, oid }) => entry(path.slice("chapters/".length), oid)) });
   const tree = await git.writeTree({ ...at, tree: [{ mode: "040000", path: "chapters", oid: folder, type: "tree" }, entry(order!.path, order!.oid)] });
-  await git.commit({ ...at, message, author: AUTHOR, tree });
+  const parent = from ? await Promise.all(["HEAD", from].map((ref) => git.resolveRef({ ...at, ref }))) : undefined;
+  await git.commit({ ...at, message, author: AUTHOR, tree, ...(parent && { parent }) });
+}
+
+/** 两条线最后一次内容相同的存档：刚分开的时候，或者上次采用的时候 */
+export async function lastShared(book: string, a: string, b: string): Promise<string> {
+  const at = { fs, dir: manuscript(book) };
+  const oids = await Promise.all([a, b].map((ref) => git.resolveRef({ ...at, ref })));
+  const [shared] = (await git.findMergeBase({ ...at, oids })) as string[];
+  return shared!;
 }
 
 /** 和存档里用同一种算法给内容编号，内容一样编号就一样 */
@@ -139,13 +148,17 @@ export function savedAt(book: string): string {
 
 export type Archive = { id: string; at: string; message: string };
 
+/** 这条线自己的存档，新的在前。采用过的枝条，它的存档仍然留在那条枝上，不混进来 */
 export async function listArchives(book: string, depth = 200): Promise<Archive[]> {
-  const log = await git.log({ fs, dir: manuscript(book), depth });
-  return log.map(({ oid, commit }) => ({
-    id: oid,
-    at: new Date(commit.committer.timestamp * 1000).toISOString(),
-    message: commit.message.trim(),
-  }));
+  const at = { fs, dir: manuscript(book) };
+  const archives: Archive[] = [];
+  let id: string | undefined = await git.resolveRef({ ...at, ref: "HEAD" });
+  while (id && archives.length < depth) {
+    const { commit }: Awaited<ReturnType<typeof git.readCommit>> = await git.readCommit({ ...at, oid: id });
+    archives.push({ id, at: new Date(commit.committer.timestamp * 1000).toISOString(), message: commit.message.trim() });
+    [id] = commit.parent;
+  }
+  return archives;
 }
 
 /** 某次存档里的正文。ref 是存档的编号，或者一条线的名字 */

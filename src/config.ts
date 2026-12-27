@@ -22,6 +22,12 @@ export const MAX_ANSWER_CHARS = 500;
 export const PUSH_NAMES = { ask: "追问", limit: "加限制", whatif: "换条件" } as const;
 export const MAX_PUSHES = 3; // 同一个问题最多推几次
 export const MAX_PUSH_CHARS = 40;
+/** 影响检查里的三种情况 */
+export const IMPACT_NAMES = { conflict: "对不上", needs_setup: "缺铺垫", broken_thread: "线索断了" } as const;
+export const MAX_IMPACT_CHAPTERS = 8; // 影响检查点一次最多查几章
+export const MAX_IMPACTS = 5; // 一章最多列几处
+export const MAX_NOTE_CHARS = 60; // 为什么对不上，最多说多少字
+export const MAX_CHANGE_CHARS = 10_000; // 影响检查时，最多带多少字的改动
 export const ALIVE_CHARS = 300; // 枝条新写多少字，就从种子变成活枝
 export const MAX_SEEDS = 3; // 同时最多几颗种子
 
@@ -40,5 +46,7 @@ export const ARCHIVE_EVERY = 10 * 60_000; // 连续写作多久自动存档一�
 
 /** 用 Claude 时的默认模型。其他服务商的默认模型在 ai/services.ts */
 export const DEFAULT_MODEL = "claude-opus-5-6";
+/** 影响检查 */
+export const CHECKING_MODEL = "claude-sonnet-5-6";
 /** 整理资料要逐章读完全书，用便宜的模型 */
 export const READING_MODEL = "claude-haiku-5-5";

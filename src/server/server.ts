@@ -10,7 +10,7 @@ import { openLibrary } from "../book.ts";
 import { NotYetError, UsageError } from "../errors.ts";
 import { formatDropped } from "../probe/probe.ts";
 import { Change } from "../story.ts";
-import { PushKind } from "../tree.ts";
+import { Basis, PushKind } from "../tree.ts";
 
 const PAGE = fileURLToPath(new URL("../../dist/", import.meta.url));
 const LOCAL_HOSTS = ["127.0.0.1", "localhost"];
@@ -34,6 +34,15 @@ const Arrange = z.discriminatedUnion("action", [
   OnBranch.extend({ action: z.literal("split"), chapterId: z.string(), at: z.number().int() }),
 ]);
 const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string(), questionId: z.string().optional(), hint: z.string().optional() });
+/** 决定一条枝的去留：理由和依据都要写 */
+const Decide = OnBranch.extend({ basis: Basis, reason: z.string() });
+const Adopt = Decide.extend({
+  stamp: z.string(),
+  choices: z.record(
+    z.string(),
+    z.discriminatedUnion("use", [z.object({ use: z.literal("parent") }), z.object({ use: z.literal("branch") }), z.object({ use: z.literal("own"), text: z.string() })]),
+  ),
+});
 const WithAi = z.object({
   service: ServiceChoice,
   /** 作者同意把稿子发到哪里。和实际要发的地方不一样，就不发送 */
@@ -102,7 +111,7 @@ export function buildServer({
   server.get("/api/services", async () => ({ services: listServices(env) }));
 
   server.post("/api/services/check", async (request) => {
-    const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "read"]).optional() }).parse(request.body);
+    const { purpose, ...choice } = ServiceChoice.extend({ purpose: z.enum(["think", "check", "read"]).optional() }).parse(request.body);
     const { provider, model } = choose(choice, purpose ?? "think");
     return { destination: provider.destination, model };
   });
@@ -123,9 +132,15 @@ export function buildServer({
   server.post<Book>("/api/books/:id/branches", async ({ params, body }) => library.fork(params.id, Fork.parse(body)));
   server.post<Book>("/api/books/:id/branches/open", async ({ params, body }) => library.open(params.id, OnBranch.parse(body).branch));
 
+  server.get<Book>("/api/books/:id/branches/compare", async ({ params, query }) => library.compare(params.id, OnBranch.parse(query).branch));
+  server.post<Book>("/api/books/:id/branches/adopt", async ({ params, body }) => library.adopt(params.id, Adopt.parse(body)));
   server.post<Book>("/api/books/:id/branches/park", async ({ params, body }) => {
-    const { branch, reason } = OnBranch.extend({ reason: z.string() }).parse(body);
-    return library.park(params.id, branch, reason);
+    const { branch, ...why } = Decide.parse(body);
+    return library.park(params.id, branch, why);
+  });
+  server.post<Book>("/api/books/:id/branches/wither", async ({ params, body }) => {
+    const { branch, ...why } = Decide.parse(body);
+    return library.wither(params.id, branch, why);
   });
   server.post<Book>("/api/books/:id/branches/unpark", async ({ params, body }) => library.unpark(params.id, OnBranch.parse(body).branch));
 
@@ -136,7 +151,7 @@ export function buildServer({
   });
   server.post<Book>("/api/books/:id/questions/skip", async ({ params, body }) => library.skip(params.id, OnQuestion.parse(body).questionId));
 
-  // 下面五个会调用 AI
+  // 下面六个会调用 AI
   server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);
     const { view, dropped } = await library.ask(params.id, { branch, chapterId }, agreed(ai, "think"));
@@ -145,6 +160,10 @@ export function buildServer({
   server.post<Book>("/api/books/:id/questions/push", async ({ params, body }) => {
     const { questionId, kind, ...ai } = WithAi.extend({ questionId: z.string(), kind: PushKind }).parse(body);
     return library.push(params.id, questionId, kind, () => agreed(ai, "think"));
+  });
+  server.post<Book>("/api/books/:id/branches/impact", async ({ params, body }) => {
+    const { branch, stamp, chapterId, ...ai } = WithChapter.extend({ branch: z.string(), stamp: z.string() }).parse(body);
+    return library.impact(params.id, { branch, stamp, chapterId }, agreed(ai, "check"));
   });
   server.post<Book>("/api/books/:id/read", async ({ params, body }) => {
     const { chapterId, ...ai } = WithChapter.parse(body);

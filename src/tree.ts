@@ -29,6 +29,12 @@ export const Question = z.object({
 });
 export type Question = z.infer<typeof Question>;
 
+/** 依据：读者看过以后的反应，或者作者自己的判断 */
+export const Basis = z.enum(["reader", "self"]);
+export type Basis = z.infer<typeof Basis>;
+/** 决定一条枝的去留时，作者写的理由 */
+export type Why = { basis: Basis; reason: string };
+
 /** 一条枝。长在问题下面，或者直接长在主稿、另一条枝上 */
 export const Branch = z.object({
   kind: z.literal("branch"),
@@ -41,13 +47,22 @@ export const Branch = z.object({
   baseCommit: z.string(),
   /** 开枝时正在看哪一章 */
   startChapterId: z.string(),
-  /** 种子写满 300 字变成活枝，之后删掉也还是活枝。搁置是作者说以后再写 */
-  status: z.enum(["seed", "alive", "parked"]).default("seed"),
+  /** 种子写满 300 字变成活枝，之后删掉也还是活枝。后三种是作者的决定：已采用、枯枝、搁置 */
+  status: z.enum(["seed", "alive", "adopted", "dead", "parked"]).default("seed"),
   /** 开枝时，作者对那个问题的答案，和选中的那句提示。答案以后可以改，这里不跟着变 */
   answer: z.string().nullable().default(null),
   hint: z.string().nullable().default(null),
-  /** 搁置的理由 */
-  decision: z.object({ reason: z.string().min(1), at: z.string() }).nullable().default(null),
+  /** 为什么采用、搁置或留作枯枝。was 是决定之前的样子，恢复时用 */
+  decision: z
+    .object({
+      basis: Basis.default("self"),
+      reason: z.string().min(1),
+      readingIds: z.array(z.string()).default([]), // 依据哪几条试读记录，M5 才有
+      at: z.string(),
+      was: z.enum(["seed", "alive"]).optional(),
+    })
+    .nullable()
+    .default(null),
   /** 新写了多少字，和最后写它的时间。离开这条枝时记下 */
   written: z.number().int().min(0),
   savedAt: z.string(),
@@ -84,6 +99,20 @@ export function lineage({ nodes }: Tree, branch: string): string[] {
   return line;
 }
 
+/** 采用这条枝时并到哪里：上一级。上一级自己已经采用了，就再往上，不然字会并进一条没人再看的枝 */
+export function targetOf(tree: Tree, branch: string): string {
+  const gone = new Set(branchesOf(tree).filter((b) => b.status === "adopted").map((b) => b.id));
+  return lineage(tree, branch).slice(1).find((id) => !gone.has(id)) ?? MAIN;
+}
+
+/** 在这条枝上问过的问题：它自己的、上面几级的，还有并进来的枝条上的 */
+export function heardOn(tree: Tree, branch: string): string[] {
+  const line = lineage(tree, branch);
+  const joined = branchesOf(tree).filter((b) => b.status === "adopted" && line.includes(targetOf(tree, b.id)));
+  const from = new Set([...line, ...joined.map((b) => b.id)]);
+  return questionsOf(tree).filter((q) => from.has(q.parentId)).map((q) => q.question);
+}
+
 /** 种子满了，先写一写已有的 */
 export function needSeedRoom(tree: Tree): void {
   const seeds = branchesOf(tree).filter((b) => b.status === "seed");
@@ -106,6 +135,7 @@ export const NO_PROGRESS: Progress = { edits: [], read: {}, reviews: {} };
 
 /** 页面上看到的一条枝 */
 export type BranchView = Pick<Branch, "id" | "parentId" | "title" | "startChapterId" | "status" | "answer" | "hint" | "written" | "savedAt"> & {
-  /** 搁置的理由 */
+  /** 采用、搁置或留作枯枝的理由和依据 */
   reason: string | null;
+  basis: Basis | null;
 };

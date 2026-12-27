@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MAX_CANDIDATES, MAX_PUSH_CHARS, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
+import { IMPACT_NAMES, MAX_CANDIDATES, MAX_IMPACTS, MAX_NOTE_CHARS, MAX_PUSH_CHARS, MAX_QUESTION_CHARS, MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from "./config.ts";
 
 export const GapType = z.enum([
   "dropped", // 提过之后没再提
@@ -75,6 +75,17 @@ export type MergeAnswer = z.infer<typeof MergeAnswer>;
 
 /** 推一把：发给 AI 的格式要求。收到时怎么核对，见 push.ts */
 export const PushText = z.object({ text: z.string().max(MAX_PUSH_CHARS) });
+
+/** 影响检查：采用一条枝之后，后文的一章里哪些地方可能对不上 */
+export const ImpactType = z.enum(Object.keys(IMPACT_NAMES) as (keyof typeof IMPACT_NAMES)[]);
+export type ImpactType = z.infer<typeof ImpactType>;
+const ImpactItem = z.object({ type: ImpactType, quote: z.string(), note: z.string() });
+export type ImpactItem = z.infer<typeof ImpactItem>;
+export const FindImpact = z.object({
+  items: z.array(ImpactItem.extend({ quote: z.string().min(MIN_QUOTE_CHARS).max(MAX_QUOTE_CHARS), note: z.string().max(MAX_NOTE_CHARS) })).max(MAX_IMPACTS),
+});
+/** 收到时不核对长度，理由同上 */
+export const ImpactAnswer = z.object({ items: z.array(ImpactItem) });
 
 /** 按作者改过的资料改原句。revised 为空：换几个字解决不了，留给作者自己写 */
 export const ReviseAnswer = z.object({
