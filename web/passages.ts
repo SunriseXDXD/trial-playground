@@ -1,7 +1,7 @@
 import { type Passage, sameEnds } from "../src/diff.ts";
 import { type LocatedQuote, locateQuote, type Span } from "../src/quotes.ts";
 import type { Chapter } from "../src/text.ts";
-import type { BranchView, Question } from "../src/tree.ts";
+import type { BranchView, Idea, Question } from "../src/tree.ts";
 
 /** marble：第几颗弹珠，也就是第几个问题。同一个问题的弹珠和出处用同一种颜色；-1 是没有颜色的标记 */
 export type Mark = Span & { marble: number };
@@ -91,6 +91,14 @@ export function toAsked(all: Question[], branch: string): AskedQuestion[] {
       return { ...q, marble, earlier: q.status === "skipped" || (q.status === "open" && q.type !== "own" && marble === null) };
     })
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** 这条枝上的灵感。fresh：最近一次给的，用虚线挂着；earlier：以前的和跳过的，收起来，新的在前。开过枝的不列 */
+export function openIdeas(all: Idea[], branch: string): { fresh: Idea[]; earlier: Idea[] } {
+  const here = all.filter((i) => i.parentId === branch);
+  const latest = here.at(-1)?.createdAt;
+  const isFresh = (i: Idea) => i.status === "open" && i.createdAt === latest;
+  return { fresh: here.filter(isFresh), earlier: here.filter((i) => i.status !== "used" && !isFresh(i)).reverse() };
 }
 
 /** 折起来的几段，和改动无关 */

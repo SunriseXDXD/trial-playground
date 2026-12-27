@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PUSH_NAMES } from "../config.ts";
 import type { Extract } from "../extract.ts";
 import { fitChapters, type Known } from "../manuscript.ts";
-import { FindImpact, GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
+import { FindIdeas, FindImpact, GapQuestions, MergeAnswer, PushText, ReadChapter, ReviseAnswer } from "../schema.ts";
 import type { Names } from "../story.ts";
 import type { Chapter } from "../text.ts";
 import type { PushKind, Question } from "../tree.ts";
@@ -24,22 +24,38 @@ const attribute = (text: string) => text.replaceAll('"', "'");
 const list = (lines: string[], none: string) => (lines.length > 0 ? lines.map((line) => `- ${line}`).join("\n") : none);
 const wrap = (c: Chapter) => `<chapter id="${c.id}" title="${attribute(c.title)}">\n${c.text}\n</chapter>`;
 
-/** 最后一章是当前章。known 用来决定哪几章不用发全文，story 是写成文字的故事资料 */
-export function buildGapRequest(chapters: Chapter[], asked: string[] = [], known?: Known, story = ""): AiRequest & { skipped: Chapter[] } {
+/** 要发的几章正文和故事资料。最后一章是当前章。known 用来决定哪几章不用发全文，story 是写成文字的故事资料 */
+function manuscript(chapters: Chapter[], known: Known | undefined, story: string) {
   const { sent, skipped } = fitChapters(chapters, known);
+  const values = {
+    composedStory: story,
+    currentChapterText: wrap(sent.at(-1)!),
+    relatedChaptersText: sent.slice(0, -1).map(wrap).join("\n"),
+  };
+  return { values, skipped };
+}
 
+/** 找问题。asked 是问过的 */
+export function buildGapRequest(chapters: Chapter[], asked: string[] = [], known?: Known, story = ""): AiRequest & { skipped: Chapter[] } {
+  const { values, skipped } = manuscript(chapters, known, story);
   return {
     task: "gaps",
     system: load("系统"),
-    user: fill(load("找问题"), {
-      askedQuestions: list(asked, "（还没有）"),
-      composedStory: story,
-      currentChapterText: wrap(sent.at(-1)!),
-      relatedChaptersText: sent.slice(0, -1).map(wrap).join("\n"),
-    }),
+    user: fill(load("找问题"), { askedQuestions: list(asked, "（还没有）"), ...values }),
     schema: GapQuestions,
     example: { items: [{ type: "dropped", question: "……，还是……？", quotes: [{ chapterId: "c1", text: "照抄的原文" }] }] },
     skipped,
+  };
+}
+
+/** 给灵感。before 是给过的和作者已经在试写的 */
+export function buildIdeaRequest(chapters: Chapter[], before: string[] = [], known?: Known, story = ""): AiRequest {
+  return {
+    task: "ideas",
+    system: load("系统-给灵感"),
+    user: fill(load("给灵感"), { before: list(before, "（还没有）"), ...manuscript(chapters, known, story).values }),
+    schema: FindIdeas,
+    example: { items: [{ text: "谁做了什么，局面因此怎么变。", quote: { chapterId: "c1", text: "照抄的原文" } }] },
   };
 }
 

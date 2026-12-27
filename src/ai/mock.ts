@@ -1,4 +1,4 @@
-import type { GapCandidate, ImpactItem, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
+import type { GapCandidate, IdeaCandidate, ImpactItem, MergeAnswer, ReadAnswer, Revision } from "../schema.ts";
 import type { AiRequest, Provider } from "./complete.ts";
 
 // 固定数据，内容对应 fixtures/潮汐钟.txt。最后两条是故意放的坏回答，用来确认它们会被拦下。
@@ -31,6 +31,15 @@ const GAPS: GapCandidate[] = [
     question: "是不是应该让她在考试前打开信？",
     quotes: [{ chapterId: "c3", text: "她弹完一首曲子，手心全是汗" }],
   },
+];
+
+// 后两条是故意放的坏回答：一条原文是编的，一条夹带对白
+const IDEAS: IdeaCandidate[] = [
+  { text: "阿照先从琴底找到了信，装作没看见。林岚发现缝里空了，开始猜是谁拿的。", quote: { chapterId: "c1", text: "林岚把那封没有寄信人的信塞进钢琴底板的缝里" } },
+  { text: "沈姨来还蜡烛，趁没人把停着的钟拨了一格。阿照看见了，没有说。", quote: { chapterId: "c2", text: "“这钟，走得挺准。”她说。" } },
+  { text: "阿照照着船票背面的数字去了码头，等到一艘不该来的船。", quote: { chapterId: "c2", text: "在船票背面抄下一串数字" } },
+  { text: "信烧剩的一角被风吹到了邻居院里。", quote: { chapterId: "c1", text: "林岚后来把信烧掉了" } },
+  { text: "考官说“我认得你父亲”，留下林岚单独谈话。", quote: { chapterId: "c3", text: "她弹完一首曲子，手心全是汗" } },
 ];
 
 const person = (name: string, aliases: string[], stateAtEnd: string, ...facts: [string, string, string][]) => ({
@@ -132,6 +141,7 @@ function answer({ task, user }: AiRequest): object {
   if (task === "read") return read(user);
   if (task === "merge") return merge(user);
   if (task === "push") return push(user);
+  if (task === "ideas") return { items: IDEAS };
   if (task === "impact") return { items: IMPACTS[titleIn(user)] ?? [] };
   return { items: task === "revise" ? revise(user) : GAPS };
 }

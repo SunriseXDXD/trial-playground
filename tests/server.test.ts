@@ -202,6 +202,35 @@ describe("引导循环", () => {
   });
 });
 
+describe("点我获取灵感", () => {
+  const IDEAS = `${bookPath}/ideas`;
+
+  test("同意之前不发送；不用先答，拿到之后能跳过、能开枝", async () => {
+    const { server, sent } = spying();
+    await openBook(server);
+    const refused = await post(server, IDEAS, { ...real, agreedTo: "" });
+    expect(refused.statusCode).toBe(409);
+    expect(sent()).toBe(0);
+
+    const { ideas } = (await post(server, IDEAS, real)).json();
+    expect(ideas).toHaveLength(3);
+    expect(sent()).toBe(1);
+    const skipped = await post(server, `${IDEAS}/skip`, { ideaId: ideas[1].id });
+    expect(skipped.json().ideas[1].status).toBe("skipped");
+    const forked = await post(server, `${bookPath}/branches`, { branch: "main", title: "弟弟先拿走了信", chapterId: "c3", ideaId: ideas[0].id });
+    expect(forked.json().branches).toMatchObject([{ parentId: "main", hint: ideas[0].text, answer: null }]);
+    expect((await post(server, `${IDEAS}/skip`, { ideaId: "没有" })).statusCode).toBe(400);
+  });
+
+  test("灵感是例外，推我一把照旧要先答", async () => {
+    const server = buildServer();
+    await openBook(server);
+    await post(server, IDEAS, demo);
+    const { view } = (await post(server, QUESTIONS, demo)).json();
+    expect((await post(server, `${QUESTIONS}/push`, { questionId: view.questions[0].id, kind: "ask", ...demoAi })).statusCode).toBe(409);
+  });
+});
+
 describe("书和故事资料", () => {
   const path = bookPath;
   const open = openBook;

@@ -22,6 +22,9 @@ export const MAX_ANSWER_CHARS = 500;
 export const PUSH_NAMES = { ask: "追问", limit: "加限制", whatif: "换条件" } as const;
 export const MAX_PUSHES = 3; // 同一个问题最多推几次
 export const MAX_PUSH_CHARS = 40;
+export const MAX_IDEAS = 3; // 点一次「点我获取灵感」，最多给几条
+export const MAX_IDEA_CANDIDATES = 5; // 一次最多向 AI 要几条候选
+export const MAX_IDEA_CHARS = 60;
 /** 影响检查里的三种情况 */
 export const IMPACT_NAMES = { conflict: "对不上", needs_setup: "缺铺垫", broken_thread: "线索断了" } as const;
 export const MAX_IMPACT_CHAPTERS = 8; // 影响检查点一次最多查几章

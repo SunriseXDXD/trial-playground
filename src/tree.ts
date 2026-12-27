@@ -10,6 +10,9 @@ export const refOf = (branch: string) => `refs/heads/${branch === MAIN ? MAIN : 
 export const PushKind = z.enum(Object.keys(PUSH_NAMES) as (keyof typeof PUSH_NAMES)[]);
 export type PushKind = z.infer<typeof PushKind>;
 
+/** 一处原文，和它在那一章里的位置 */
+const Located = z.object({ chapterId: z.string(), text: z.string(), start: z.number().int(), end: z.number().int() });
+
 /** 一个问题，长在提它的那条枝上 */
 export const Question = z.object({
   kind: z.literal("question"),
@@ -21,13 +24,29 @@ export const Question = z.object({
   /** own 是作者自己的问题，可以没有出处 */
   type: z.union([GapType, z.literal("own")]),
   question: z.string().min(1).max(MAX_OWN_QUESTION),
-  quotes: z.array(z.object({ chapterId: z.string(), text: z.string(), start: z.number().int(), end: z.number().int() })),
+  quotes: z.array(Located),
   status: z.enum(["open", "answered", "skipped"]),
   answer: z.string().nullable(),
   pushes: z.array(z.object({ kind: PushKind, text: z.string(), at: z.string() })).max(MAX_PUSHES),
   createdAt: z.string(),
 });
 export type Question = z.infer<typeof Question>;
+
+/** 一条灵感：接下来可能发生什么。只挂在树上，不进稿子 */
+export const Idea = z.object({
+  id: z.string().min(1),
+  /** 在哪条枝上要的；主稿是 "main" */
+  parentId: z.string().min(1),
+  /** 读到哪一章为止 */
+  chapterId: z.string(),
+  text: z.string().min(1),
+  /** 从稿子的哪一句长出来的 */
+  quote: Located,
+  /** used：已经从它开了枝 */
+  status: z.enum(["open", "used", "skipped"]),
+  createdAt: z.string(),
+});
+export type Idea = z.infer<typeof Idea>;
 
 /** 依据：读者看过以后的反应，或者作者自己的判断 */
 export const Basis = z.enum(["reader", "self"]);
@@ -49,7 +68,7 @@ export const Branch = z.object({
   startChapterId: z.string(),
   /** 种子写满 300 字变成活枝，之后删掉也还是活枝。后三种是作者的决定：已采用、枯枝、搁置 */
   status: z.enum(["seed", "alive", "adopted", "dead", "parked"]).default("seed"),
-  /** 开枝时，作者对那个问题的答案，和选中的那句提示。答案以后可以改，这里不跟着变 */
+  /** 开枝时，作者对那个问题的答案，和选中的那句提示。答案以后可以改，这里不跟着变。从灵感开的枝没有答案，hint 是那条灵感 */
   answer: z.string().nullable().default(null),
   hint: z.string().nullable().default(null),
   /** 为什么采用、搁置或留作枯枝。was 是决定之前的样子，恢复时用 */
@@ -101,9 +120,10 @@ export const Tree = z.object({
   nodes: z.array(Node),
   readings: z.array(Reading).default([]),
   cards: z.array(Card).default([]),
+  ideas: z.array(Idea).default([]),
 });
 export type Tree = z.infer<typeof Tree>;
-export const EMPTY_TREE: Tree = { version: 1, current: MAIN, nodes: [], readings: [], cards: [] };
+export const EMPTY_TREE: Tree = { version: 1, current: MAIN, nodes: [], readings: [], cards: [], ideas: [] };
 
 export const branchesOf = ({ nodes }: Tree) => nodes.filter((node) => node.kind === "branch");
 export const questionsOf = ({ nodes }: Tree) => nodes.filter((node) => node.kind === "question");
@@ -111,6 +131,12 @@ export const questionsOf = ({ nodes }: Tree) => nodes.filter((node) => node.kind
 export const amend = <K extends "branch" | "question">(tree: Tree, kind: K, id: string, change: Partial<Extract<Tree["nodes"][number], { kind: K }>>): Tree => ({
   ...tree,
   nodes: tree.nodes.map((node) => (node.kind === kind && node.id === id ? { ...node, ...change } : node)),
+});
+
+/** 一条灵感用过了，或者跳过了 */
+export const settleIdea = (tree: Tree, id: string, status: Idea["status"]): Tree => ({
+  ...tree,
+  ideas: tree.ideas.map((idea) => (idea.id === id ? { ...idea, status } : idea)),
 });
 
 /** 从这条枝往上，经过哪几条枝，一直到主稿 */

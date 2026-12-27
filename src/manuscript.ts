@@ -34,13 +34,13 @@ function relation({ id, text }: Chapter, current: Chapter, { story }: Known): nu
 }
 
 /**
- * 找问题时发哪几章的全文。最后一章是当前章，一定要发；空的章节不算。
+ * 找问题和要灵感时，发哪几章的全文。最后一章是当前章，一定要发；空的章节不算。
  * 整理过资料的章节看资料就够了，只再发最相关的两章；没有资料可看的，从近到远，放得下多少发多少。
  */
 export function fitChapters(chapters: Chapter[], known?: Known): { sent: Chapter[]; skipped: Chapter[]; count: number } {
   const written = chapters.filter((c) => c.text.trim() !== "");
   const current = written.pop();
-  if (!current) throw new RangeError("先写一点，再来找问题。");
+  if (!current) throw new RangeError("先写一点，再让 AI 读。");
   let count = countChars(current.text);
   if (count > MAX_MANUSCRIPT_CHARS)
     throw new RangeError(`「${current.title}」有 ${count} 字，一次最多 ${MAX_MANUSCRIPT_CHARS} 字。请先截取其中一段再试。`);

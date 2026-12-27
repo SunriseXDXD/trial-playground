@@ -30,7 +30,7 @@ const Arrange = z.discriminatedUnion("action", [
   OnBranch.extend({ action: z.enum(["up", "down", "join", "remove"]), chapterId: z.string() }),
   OnBranch.extend({ action: z.literal("split"), chapterId: z.string(), at: z.number().int() }),
 ]);
-const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string(), questionId: z.string().optional(), hint: z.string().optional() });
+const Fork = OnBranch.extend({ title: z.string(), chapterId: z.string(), questionId: z.string().optional(), hint: z.string().optional(), ideaId: z.string().optional() });
 /** 决定一条枝的去留：理由和依据都要写 */
 const Decide = OnBranch.extend({ basis: Basis, reason: z.string(), readingIds: z.array(z.string()).optional() });
 const MakeCard = OnBranch.extend({ chapterIds: z.array(z.string()) });
@@ -230,11 +230,18 @@ export function buildServer({ env = process.env, config = configFolder(env), boo
   });
   server.post<Book>("/api/books/:id/questions/skip", async ({ params, body }) => library.skip(params.id, OnQuestion.parse(body).questionId));
 
-  // 下面六个会调用 AI
+  server.post<Book>("/api/books/:id/ideas/skip", async ({ params, body }) => library.skipIdea(params.id, z.object({ ideaId: z.string() }).parse(body).ideaId));
+
+  // 下面七个会调用 AI
   server.post<Book>("/api/books/:id/questions", async ({ params, body }) => {
     const { branch, chapterId, ...ai } = Ask.parse(body);
     const { view, dropped } = await library.ask(params.id, { branch, chapterId }, agreed(ai, "think"));
     return { view, droppedNote: dropped.length > 0 ? `另有 ${dropped.length} 个问题没通过检查，没有显示：${formatDropped(dropped)}。` : "" };
+  });
+  // 作者点了就给，不用先答。这是“作者先答，AI 后说”唯一的例外
+  server.post<Book>("/api/books/:id/ideas", async ({ params, body }) => {
+    const { branch, chapterId, ...ai } = Ask.parse(body);
+    return library.inspire(params.id, { branch, chapterId }, agreed(ai, "think"));
   });
   server.post<Book>("/api/books/:id/questions/push", async ({ params, body }) => {
     const { questionId, kind, ...ai } = WithAi.extend({ questionId: z.string(), kind: PushKind }).parse(body);

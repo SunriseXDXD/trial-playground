@@ -11,7 +11,11 @@ export type UsageEvent =
   | { type: "own" | "skipped"; questionId: string }
   | { type: "answered"; questionId: string; chars: number }
   | { type: "pushed"; questionId: string; kind: string }
-  | { type: "forked"; branch: string; questionId: string | null }
+  /** ideaId：从哪条灵感开的，不是就不写 */
+  | { type: "forked"; branch: string; questionId: string | null; ideaId?: string }
+  /** 要了一次灵感，和跳过了一条 */
+  | { type: "inspired"; branch: string; ideaIds: string[] }
+  | { type: "passed"; ideaId: string }
   /** chars 是全文字数，added 是这条枝新增的字数，写在主稿上时是 0 */
   | { type: "wrote"; branch: string; chars: number; added: number };
 export type Usage = UsageEvent & { at: string };

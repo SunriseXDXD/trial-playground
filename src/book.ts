@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { type Changed, changedSince, type Choice, planAdoption, settle, type Step, type Versions } from "./adopt.ts";
 import { type AiReply, complete, type Provider } from "./ai/complete.ts";
-import { buildImpactRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
+import { buildIdeaRequest, buildImpactRequest, buildMergeRequest, buildPushRequest, buildReadRequest, buildReviseRequest } from "./ai/prompts.ts";
 import {
   ARCHIVE_EVERY,
   LOG_EVERY,
@@ -21,14 +21,16 @@ import {
 import { countWords, writtenChars } from "./diff.ts";
 import { NotYetError, UsageError } from "./errors.ts";
 import { carryExtract, checkExtract, type Extract, joinExtracts, renameExtract, splitLong } from "./extract.ts";
+import { pickIdeas } from "./ideas.ts";
 import { chaptersAfter, checkImpact, describeSteps, Impact, type ImpactNote } from "./impact.ts";
 import { readUsage, record, summarize, type UsageEvent } from "./log.ts";
+import type { Known } from "./manuscript.ts";
 import { pushAnswer } from "./push.ts";
 import { checkQuote } from "./quotes.ts";
 import { type DropReason, findQuestions } from "./questions.ts";
 import { candidateChapters, checkRevisions, Edit, reanchor, replaceIn } from "./revise.ts";
 import { findNames, namesOf } from "./names.ts";
-import { ImpactAnswer, type ImpactItem, MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
+import { IdeaAnswer, ImpactAnswer, type ImpactItem, MergeAnswer, ReadAnswer, ReviseAnswer } from "./schema.ts";
 import {
   addCorrection,
   type Change,
@@ -71,6 +73,7 @@ import {
   EMPTY_TREE,
   grow,
   heardOn,
+  type Idea,
   needSeedRoom,
   NO_PROGRESS,
   Progress,
@@ -80,6 +83,7 @@ import {
   type Reading,
   refOf,
   type Reply,
+  settleIdea,
   targetOf,
   Tree,
   type Why,
@@ -99,6 +103,8 @@ export type BookView = {
   branches: BranchView[];
   /** 整本书的问题。parentId 是在哪条枝上提的 */
   questions: Question[];
+  /** 整本书的灵感。parentId 是在哪条枝上要的 */
+  ideas: Idea[];
   /** 整本书的试读记录，和做过的试读卡 */
   readings: Reading[];
   cards: Card[];
@@ -125,8 +131,8 @@ export type Arrangement =
   | { action: "up" | "down" | "join" | "remove"; chapterId: string }
   | { action: "split"; chapterId: string; at: number };
 export type EditAction = { action: "adopt"; text: string } | { action: "keep" } | { action: "undo" };
-/** 从现在的样子开一条枝。从问题开枝时，写明是哪个问题、选中了哪句提示 */
-export type Forking = { branch: string; title: string; chapterId: string; questionId?: string; hint?: string };
+/** 从现在的样子开一条枝。从问题开枝时，写明是哪个问题、选中了哪句提示；从灵感开枝时，写明是哪条灵感 */
+export type Forking = { branch: string; title: string; chapterId: string; questionId?: string; hint?: string; ideaId?: string };
 /** 一条枝和开枝时、和上一级现在的比较 */
 export type Comparison = {
   branch: string;
@@ -447,6 +453,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
         readingIds: decision?.readingIds ?? [],
       })),
       questions: questionsOf(tree),
+      ideas: tree.ideas,
       readings: tree.readings,
       cards: tree.cards,
       chapters,
@@ -537,6 +544,11 @@ export function openLibrary(root: string, { settled = false } = {}) {
     if (!question) throw new UsageError("找不到这个问题。请刷新页面再试。");
     return question;
   };
+  const ideaOf = ({ tree }: State, ideaId: string): Idea => {
+    const idea = tree.ideas.find((i) => i.id === ideaId);
+    if (!idea) throw new UsageError("找不到这条灵感。请刷新页面再试。");
+    return idea;
+  };
   const branchOf = (state: State, id: string): Branch => {
     const branch = branchesOf(state.tree).find((b) => b.id === id);
     if (!branch) throw new UsageError("找不到这条枝。请刷新页面再试。");
@@ -624,6 +636,14 @@ export function openLibrary(root: string, { settled = false } = {}) {
     follow(state);
     state.story = compose(state);
     refreshRenames(state);
+  }
+
+  /** 从开头读到 chapterId 这一章。资料也只写到这一章为止，后面的事不能提前说出来 */
+  function upTo(state: State, chapterId: string): { chapters: Chapter[]; known: Known; story: string } {
+    const chapters = state.chapters.slice(0, state.chapters.findIndex((c) => c.id === chapterId) + 1);
+    if (chapters.length === 0) throw new UsageError("找不到这一章。请刷新页面再试。");
+    const fresh = new Set(chapters.filter((c) => state.extracts.has(c.id) && !isStale(state, c)).map((c) => c.id));
+    return { chapters, known: { fresh, story: state.story }, story: storyText(compose({ ...state, chapters }), fresh) };
   }
 
   /** 作者先答，AI 后说 */
@@ -1067,12 +1087,8 @@ export function openLibrary(root: string, { settled = false } = {}) {
     async ask(id: string, { branch, chapterId }: { branch: string; chapterId: string }, provider: Provider): Promise<{ view: BookView; dropped: DropReason[] }> {
       const state = await exclusive(() => open(id));
       stay(state, branch);
-      const chapters = state.chapters.slice(0, state.chapters.findIndex((c) => c.id === chapterId) + 1);
-      if (chapters.length === 0) throw new UsageError("找不到这一章。请刷新页面再试。");
-      const fresh = new Set(chapters.filter((c) => state.extracts.has(c.id) && !isStale(state, c)).map((c) => c.id));
-      // 资料只写到这一章为止，后面的事不能提前说出来
-      const story = storyText(compose({ ...state, chapters }), fresh);
-      const { questions, dropped, replies } = await findQuestions(chapters, provider, heardOn(state.tree, branch), { fresh, story: state.story }, story);
+      const { chapters, known, story } = upTo(state, chapterId);
+      const { questions, dropped, replies } = await findQuestions(chapters, provider, heardOn(state.tree, branch), known, story);
       return exclusive(async () => {
         const now = await open(id);
         const createdAt = new Date().toISOString();
@@ -1085,6 +1101,36 @@ export function openLibrary(root: string, { settled = false } = {}) {
         return { view: await present(id, now, callsOf(replies)), dropped };
       });
     },
+
+    /** 给几条灵感，挂在要灵感时的那条枝上。读到 chapterId 这一章为止。作者点了才给，不用先答 */
+    async inspire(id: string, { branch, chapterId }: { branch: string; chapterId: string }, provider: Provider): Promise<BookView> {
+      const state = await exclusive(() => open(id));
+      stay(state, branch);
+      const { chapters, known, story } = upTo(state, chapterId);
+      const seen = ({ tree }: State) => [...tree.ideas.map((i) => i.text), ...branchesOf(tree).map((b) => b.title)];
+      const { value, replies } = await complete(provider, buildIdeaRequest(chapters, seen(state), known, story), IdeaAnswer);
+      return exclusive(async () => {
+        const now = await open(id);
+        const createdAt = new Date().toISOString();
+        const found = pickIdeas(value.items, chapters, seen(now)).map((idea): Idea => ({
+          ...{ id: randomUUID().slice(0, 8), parentId: branch, chapterId, ...idea, status: "open", createdAt },
+        }));
+        if (found.length > 0) plant(now, { ...now.tree, ideas: [...now.tree.ideas, ...found] });
+        note(now.book, { type: "inspired", branch, ideaIds: found.map((i) => i.id) });
+        return present(id, now, callsOf(replies));
+      });
+    },
+
+    /** 这条灵感用不上，收起来。开过枝的不动 */
+    skipIdea: (id: string, ideaId: string) =>
+      exclusive(async () => {
+        const state = await open(id);
+        if (ideaOf(state, ideaId).status === "open") {
+          plant(state, settleIdea(state.tree, ideaId, "skipped"));
+          note(state.book, { type: "passed", ideaId });
+        }
+        return present(id, state);
+      }),
 
     /** 记下作者自己的问题 */
     ownQuestion: (id: string, { branch, chapterId, question }: { branch: string; chapterId: string; question: string }) =>
@@ -1271,7 +1317,7 @@ export function openLibrary(root: string, { settled = false } = {}) {
       }),
 
     /** 从现在的样子开一条枝，然后就在上面写 */
-    fork: (id: string, { branch, title, chapterId, questionId, hint }: Forking) =>
+    fork: (id: string, { branch, title, chapterId, questionId, hint, ideaId }: Forking) =>
       exclusive(async () => {
         const state = await open(id);
         stay(state, branch);
@@ -1282,6 +1328,8 @@ export function openLibrary(root: string, { settled = false } = {}) {
         const answer = from && needAnswer(from);
         if (from && from.parentId !== branch) throw new UsageError("这个问题是在另一条枝上提的。请刷新页面再试。");
         if (hint !== undefined && !from?.pushes.some((p) => p.text === hint)) throw new UsageError("找不到这句提示。请刷新页面再试。");
+        const idea = ideaId === undefined ? null : ideaOf(state, ideaId);
+        if (idea && idea.parentId !== branch) throw new UsageError("这条灵感是在另一条枝上要的。请刷新页面再试。");
         needSeedRoom(state.tree);
         const { tree, progress } = await leave(state);
         const node = randomUUID().slice(0, 8);
@@ -1290,10 +1338,11 @@ export function openLibrary(root: string, { settled = false } = {}) {
         writeData(book, `branches/${node}.json`, progress);
         const grown: Branch = {
           ...{ kind: "branch", id: node, parentId: from?.id ?? branch, title: name, ref: `node/${node}`, baseCommit, startChapterId: chapterId },
-          ...{ status: "seed", answer, hint: hint ?? null, decision: null, written: 0, savedAt: at, createdAt: at },
+          ...{ status: "seed", answer, hint: idea?.text ?? hint ?? null, decision: null, written: 0, savedAt: at, createdAt: at },
         };
-        writeTree(book, { ...tree, nodes: [...tree.nodes, grown] }, { backup: true });
-        note(book, { type: "forked", branch: node, questionId: questionId ?? null });
+        const next = { ...tree, nodes: [...tree.nodes, grown] };
+        writeTree(book, idea ? settleIdea(next, idea.id, "used") : next, { backup: true });
+        note(book, { type: "forked", branch: node, questionId: questionId ?? null, ideaId });
         await arrive(book, node);
         return show(id);
       }),
