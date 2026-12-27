@@ -17,6 +17,7 @@ import { isIncomplete, ServicePicker } from "./ServicePicker.tsx";
 import { Shelf } from "./Shelf.tsx";
 import { StoryPanel } from "./Story.tsx";
 import { useStored } from "./stored.ts";
+import { takeTurns } from "./turns.ts";
 
 /** 看到哪里、问到了哪些问题。只留在这个标签页里，关掉就清除；书本身存在硬盘上 */
 type Work = {
@@ -70,10 +71,10 @@ function describeScope(chapters: Chapter[]): { text: string; tooLong: boolean } 
   }
 }
 
-/** 章名里真正有意思的部分，用作背景的大字：“第三章 考试”取“考试” */
-function backdropOf(title: string): string {
-  const match = title.match(/^\s*第(\S+?)[章回节][\s：:、.．]*(.*)$/);
-  return (match ? match[2] || match[1]! : title).trim();
+/** 章名里真正有意思的部分，用作背景的大字：“第三章 考试”取“考试”。只有编号时用书名 */
+function backdropOf(title: string, bookName: string): string {
+  const match = title.match(/^\s*第\S+?[章回节][\s：:、.．]*(.*)$/);
+  return (match ? match[1]! : title).trim() || bookName;
 }
 
 /** 引用现在在哪里。这句话已经改掉时为空 */
@@ -273,23 +274,15 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
   const each = async (ids: string[], work: (chapterId: string) => Promise<BookView>) => {
     stopped.current = false;
     setProgress({ done: 0, total: ids.length });
-    const queue = [...ids];
-    const errors: unknown[] = [];
-    const worker = async () => {
-      while (queue.length > 0 && errors.length === 0 && !stopped.current) {
-        try {
-          await saver.flush();
-          const done = await work(queue.shift()!);
-          show(done);
-          count(done.calls);
-          setProgress((p) => p && { ...p, done: p.done + 1 });
-        } catch (error) {
-          errors.push(error);
-        }
-      }
+    const next = async (chapterId: string) => {
+      await saver.flush();
+      if (stopped.current) return;
+      const done = await work(chapterId);
+      show(done);
+      count(done.calls);
+      setProgress((p) => p && { ...p, done: p.done + 1 });
     };
-    await Promise.all(Array.from({ length: AT_ONCE }, worker));
-    if (errors.length > 0) throw errors[0];
+    await takeTurns(ids, AT_ONCE, next, () => stopped.current);
   };
 
   const read = async (chapterIds: string[], ai: api.Ai) => {
@@ -369,7 +362,7 @@ export function Desk({ view, first, services, theme, problem, finish, onProblem,
 
   const picker = <ServicePicker services={services} choice={choice} disabled={busy} onChoose={setChoice} />;
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
-  const glyphs = backdropOf(current.title);
+  const glyphs = backdropOf(current.title, id);
   const onBranch = view.branches.find((b) => b.id === view.branch);
 
   return (
