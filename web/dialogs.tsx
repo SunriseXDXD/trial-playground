@@ -5,9 +5,12 @@ import { type Chapter, countChars, joinChapters } from "../src/text.ts";
 import { checkService } from "./api.ts";
 import { isIncomplete } from "./ServicePicker.tsx";
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/** 弹出来的一块 */
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => dialog.current!.showModal(), []);
+  useEffect(() => {
+    dialog.current!.showModal();
+  }, []);
   return (
     <dialog ref={dialog} className="glass dialog" aria-labelledby="dialog-title" onCancel={onClose}>
       <h2 id="dialog-title">{title}</h2>
@@ -216,7 +219,11 @@ type ArchivesProps = { archives: Archive[]; folder: string; busy: boolean; onRes
 export function Archives({ archives, folder, busy, onRestore, onClose }: ArchivesProps) {
   return (
     <Dialog title="存档" onClose={onClose}>
-      <p>每次改动稿子之前都会存档。恢复到以前的样子时，现在的也会留着。</p>
+      <p>
+        写的字随写随存，这里是可以回去的几个时刻。换枝条、调整章节、采用改法之前会自动存档，一直写时每 10 分钟也存一次。想马上存一份，按{" "}
+        {/Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl"}+S。
+      </p>
+      <p>恢复到以前的样子时，现在的也会留着。</p>
       <ol className="archives">
         {archives.map(({ id, at, message }, i) => (
           <li key={id}>

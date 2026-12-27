@@ -1,16 +1,20 @@
-import { type CSSProperties, type RefObject, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import type { BookView } from "../src/book.ts";
+import type { Arrangement, BookView } from "../src/book.ts";
+import { MAIN } from "../src/config.ts";
 import { fitChapters } from "../src/manuscript.ts";
 import { type LocatedQuote, locateQuote } from "../src/quotes.ts";
 import type { Archive } from "../src/store.ts";
 import { type Chapter, countChars } from "../src/text.ts";
 import * as api from "./api.ts";
+import { Fork, Path, Tree } from "./Branches.tsx";
 import { Archives, Consent, type Destination, FirstRead, timeOf } from "./dialogs.tsx";
-import { Glass, Marble } from "./glass.tsx";
+import { Glass } from "./glass.tsx";
 import { type AskedQuestion, Guide, type Status } from "./Guide.tsx";
 import { Manuscript } from "./Manuscript.tsx";
+import { createSaver } from "./saver.ts";
 import { isIncomplete, ServicePicker } from "./ServicePicker.tsx";
+import { Shelf } from "./Shelf.tsx";
 import { StoryPanel } from "./Story.tsx";
 import { useStored } from "./stored.ts";
 
@@ -35,8 +39,9 @@ type Props = {
   services: ServiceInfo[];
   theme: string;
   problem: string;
-  /** 正在做一件事的时候，不换稿子 */
-  busy: RefObject<boolean>;
+  /** 离开这本书之前，外面会先等它做完 */
+  finish: RefObject<() => Promise<void>>;
+  onProblem: (problem: string) => void;
   onView: (view: BookView) => void;
   onFirstDone: () => void;
   onTheme: () => void;
@@ -80,7 +85,7 @@ function place(chapters: Chapter[], quote: LocatedQuote): LocatedQuote | null {
 }
 
 /** 打开着的一本书 */
-export function Desk({ view, first, services, theme, problem, busy, onView, onFirstDone, onTheme, onLeave }: Props) {
+export function Desk({ view, first, services, theme, problem, finish, onProblem, onView, onFirstDone, onTheme, onLeave }: Props) {
   const { id, chapters } = view;
   const last = chapters.at(-1)!.id;
   const [work, setWork] = useStored<Work>(sessionStorage, `work:${id}`, {
@@ -99,10 +104,84 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
   const [focus, setFocus] = useState<Focus | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [archives, setArchives] = useState<Archive[] | null>(null);
+  const [page, setPage] = useState<"text" | "tree">("text");
+  const [forking, setForking] = useState(false);
+  const [landing, setLanding] = useState<"top" | "end">("end");
+  const [locked, setLocked] = useState(false);
+  const [unsaved, setUnsaved] = useState<string | null>(null);
+  const [archived, setArchived] = useState(0);
   const stopped = useRef(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+
+  /** 最新的那份。等 AI 或等保存的时候，画面上的可能已经旧了 */
+  const latest = useRef(view);
+  if (view.version > latest.current.version) latest.current = view;
+  const show = (next: BookView) => {
+    if (next.version > latest.current.version) latest.current = next;
+    onView(next);
+  };
+
+  /** 没存上的字是在哪条枝上写的 */
+  const writingOn = useRef(view.branch);
+  const failing = useRef(false);
+  const [saver] = useState(() =>
+    createSaver(async (written, archive) => {
+      const branch = written.length > 0 ? writingOn.current : latest.current.branch;
+      show(await api.saveBook(id, { branch, chapters: written, archive }));
+    }, (reason) => {
+      failing.current = reason !== null;
+      setUnsaved(reason);
+      if (reason === null) onProblem(""); // 又写了起来，前面那句提醒就看过了
+    }),
+  );
+  const write = (chapter: Chapter) => {
+    if (saver.pending().length === 0) writingOn.current = latest.current.branch;
+    const before = latest.current.chapters.find((c) => c.id === chapter.id);
+    if (before) saver.write(chapter, before);
+  };
+
+  useEffect(() => {
+    finish.current = () => saver.flush("auto");
+    const rest = () => {
+      const chapters = saver.pending();
+      return JSON.stringify({ branch: chapters.length > 0 ? writingOn.current : latest.current.branch, chapters, archive: "auto" });
+    };
+    const keep = () => api.saveOnLeave(id, rest());
+    const leave = (event: BeforeUnloadEvent) => {
+      // 一直没存上，或者太多、关页面时发不完：先拦一下
+      if (saver.pending().length === 0 || (!failing.current && api.fitsOnLeave(rest()))) return;
+      event.preventDefault();
+      saver.flush().catch(() => {});
+    };
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "s" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (!event.isComposing) saver.flush("manual").then(() => setArchived(Date.now()), () => {});
+    };
+    window.addEventListener("beforeunload", leave);
+    window.addEventListener("pagehide", keep);
+    window.addEventListener("keydown", key);
+    return () => {
+      finish.current = async () => {};
+      window.removeEventListener("beforeunload", leave);
+      window.removeEventListener("pagehide", keep);
+      window.removeEventListener("keydown", key);
+    };
+  }, []);
+  useEffect(() => {
+    if (archived === 0) return;
+    const timer = setTimeout(() => setArchived(0), 2500);
+    return () => clearTimeout(timer);
+  }, [archived]);
+
+  // 在枝条上时，整个页面换一种颜色的玻璃，免得写错地方
+  useEffect(() => {
+    document.documentElement.dataset.place = view.branch === MAIN ? "main" : "branch";
+    return () => void delete document.documentElement.dataset.place;
+  }, [view.branch]);
 
   const finding = guideStatus.kind === "finding";
-  busy.current = finding || progress !== null;
+  const busy = finding || progress !== null;
 
   // 换了文件或恢复了存档之后，原来看的那一章可能不在了
   const exists = (chapterId: string) => chapters.some((c) => c.id === chapterId);
@@ -130,9 +209,12 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
   const jump = (focusId: string, quote: LocatedQuote, marble: number | null = null) => {
     if (exists(quote.chapterId)) setWork((w) => ({ ...w, currentId: quote.chapterId }));
     setFocus({ id: focusId, quote, marble, at: Date.now() });
+    setPage("text");
   };
-  const turnTo = (chapterId: string) => {
+  const turnTo = (chapterId: string, where: "top" | "end" = "top") => {
     setFocus(null);
+    setPage("text");
+    setLanding(where);
     setWork((w) => ({ ...w, currentId: chapterId, readToId: chapterId }));
   };
 
@@ -168,7 +250,10 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
   const find = async (ai: api.Ai) => {
     setGuideStatus({ kind: "finding", text: "正在读稿子，通常要等一两分钟。你可以继续写。" });
     try {
-      const found = await api.findQuestions({ chapters: fitChapters(upToHere).sent, asked: questions.map((q) => q.question), ...ai });
+      await saver.flush();
+      const { chapters } = latest.current;
+      const readable = chapters.slice(0, chapters.findIndex((c) => c.id === readToId) + 1);
+      const found = await api.findQuestions({ chapters: fitChapters(readable).sent, asked: questions.map((q) => q.question), ...ai });
       count(found.calls);
       const { droppedNote } = found;
       setWork((w) => {
@@ -193,9 +278,10 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
     const worker = async () => {
       while (queue.length > 0 && errors.length === 0 && !stopped.current) {
         try {
-          const latest = await work(queue.shift()!);
-          onView(latest);
-          count(latest.calls);
+          await saver.flush();
+          const done = await work(queue.shift()!);
+          show(done);
+          count(done.calls);
           setProgress((p) => p && { ...p, done: p.done + 1 });
         } catch (error) {
           errors.push(error);
@@ -206,13 +292,13 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
     if (errors.length > 0) throw errors[0];
   };
 
-  const read = async (ai: api.Ai) => {
-    setStoryStatus({ kind: "finding", text: "正在整理故事资料，你可以继续看正文" });
+  const read = async (chapterIds: string[], ai: api.Ai) => {
+    setStoryStatus({ kind: "finding", text: "正在整理故事资料，你可以继续写" });
     try {
-      await each(view.story.unread, (chapterId) => api.readChapter(id, chapterId, ai));
+      await each(chapterIds, (chapterId) => api.readChapter(id, chapterId, ai));
       if (stopped.current) return setStoryStatus(note("停下了。整理好的都留着，随时可以接着整理。"));
       const merged = await api.mergeStory(id, ai);
-      onView(merged);
+      show(merged);
       count(merged.calls);
       setStoryStatus(note("整理好了。点任何一条就能改。"));
     } catch (error) {
@@ -223,15 +309,15 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
   };
 
   const revise = async (ai: api.Ai) => {
-    const { chapterIds } = view.pending;
-    const known = new Set(view.edits.map((e) => e.id));
+    const { chapterIds } = latest.current.pending;
+    const known = new Set(latest.current.edits.map((e) => e.id));
     const found = new Set<string>();
     setStoryStatus({ kind: "finding", text: "正在找稿子里要跟着改的句子" });
     try {
       await each(chapterIds, async (chapterId) => {
-        const latest = await api.reviseChapter(id, chapterId, ai);
-        for (const edit of latest.edits) if (!known.has(edit.id)) found.add(edit.id);
-        return latest;
+        const done = await api.reviseChapter(id, chapterId, ai);
+        for (const edit of done.edits) if (!known.has(edit.id)) found.add(edit.id);
+        return done;
       });
       const result = found.size > 0 ? `找到 ${found.size} 处。你点了「采用」，稿子才会变。` : "没有找到要跟着改的句子。";
       setStoryStatus(note(stopped.current ? "停下了。已经找到的都列在下面。" : result));
@@ -242,22 +328,49 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
     }
   };
 
-  /** 不用 AI 的操作：改资料、采用、恢复。成功了返回 true */
-  const act = async (action: Promise<BookView>): Promise<boolean> => {
+  const tell = (error: unknown) => onProblem(messageOf(error));
+  /** 不用 AI 的操作：改资料、采用、恢复、换枝条。先存完刚写的，做完之前不能写。成功了返回新的样子 */
+  const act = async (work: () => Promise<BookView>): Promise<BookView | null> => {
+    setLocked(true);
     try {
-      onView(await action);
+      onProblem("");
+      await saver.flush();
+      const done = await work();
+      show(done);
       if (progress === null) setStoryStatus(IDLE);
-      return true;
+      return done;
     } catch (error) {
-      setStoryStatus(problemOf(error));
-      return false;
+      tell(error);
+      return null;
+    } finally {
+      setLocked(false);
     }
   };
+  const did = async (work: () => Promise<BookView>) => (await act(work)) !== null;
 
-  const picker = <ServicePicker services={services} choice={choice} disabled={busy.current} onChoose={setChoice} />;
+  const arrange = async (how: Arrangement) => {
+    const old = latest.current.chapters;
+    const done = await act(() => api.arrangeChapters(id, latest.current.branch, how));
+    if (!done) return;
+    const added = done.chapters.find((c) => old.every((o) => o.id !== c.id));
+    if (added) return turnTo(added.id, how.action === "add" ? "end" : "top");
+    // 删掉或并走的那一章不在了，看它前面的一章
+    const gone = old.findIndex((o) => done.chapters.every((c) => c.id !== o.id));
+    if (gone >= 0) turnTo((done.chapters[gone - 1] ?? done.chapters[0]!).id);
+  };
+  /** 换枝条。还停在同一章；AI 正在查的是原来那条枝，不再往下查 */
+  const goTo = async (work: () => Promise<BookView>) => {
+    stopped.current = true;
+    if (await act(work)) setPage("text");
+  };
+  const openBranch = (branch: string) => (branch === view.branch ? setPage("text") : goTo(() => api.openBranch(id, branch)));
+  const exportText = (branch: string) =>
+    saver.flush().then(() => Object.assign(document.createElement("a"), { href: api.exportUrl(id, branch), download: "" }).click(), tell);
+
+  const picker = <ServicePicker services={services} choice={choice} disabled={busy} onChoose={setChoice} />;
   const total = chapters.reduce((sum, c) => sum + countChars(c.text), 0);
   const glyphs = backdropOf(current.title);
-  const { unread } = view.story;
+  const onBranch = view.branches.find((b) => b.id === view.branch);
 
   return (
     <div className="desk" data-guide={open}>
@@ -265,57 +378,40 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
         {glyphs}
       </div>
 
-      <Manuscript chapter={current} marks={marks} focus={focused} />
+      <Manuscript
+          {...{ marks, landing, locked, box }}
+          hidden={page === "tree"}
+          branch={view.branch}
+          chapter={current}
+          focus={focused}
+          draftOf={saver.draft}
+          onWrite={write}
+        />
+      {page === "tree" && <Tree {...{ chapters }} branch={view.branch} branches={view.branches} onOpen={openBranch} onExport={exportText} />}
+      <Path
+        branch={view.branch}
+        branches={view.branches}
+        onTree={page === "tree"}
+        onOpen={openBranch}
+        onFork={() => setForking(true)}
+        onShowTree={() => setPage(page === "tree" ? "text" : "tree")}
+      />
 
-      <Glass className="panel shelf" role="navigation" aria-label="章节">
-        <div className="scroll">
-          <header>
-            <h2>{id}</h2>
-          </header>
-          <ol>
-            {chapters.map((chapter) => {
-              const here = questions.filter((q) => q.marble !== null && q.quotes.some((quote) => quote.chapterId === chapter.id));
-              return (
-                <li key={chapter.id}>
-                  <button type="button" aria-current={chapter.id === current.id || undefined} onClick={() => turnTo(chapter.id)}>
-                    <span>{chapter.title}</span>
-                    {here.length > 0 && (
-                      <span className="spots" title="这一章有问题的出处">
-                        {here.map((q) => (
-                          <Marble key={q.question} marble={q.marble} />
-                        ))}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-        <footer>
-          <button type="button" className="quiet" disabled={busy.current} onClick={onLeave}>
-            换一份稿子
-          </button>
-          <button
-            type="button"
-            className="quiet"
-            onClick={() =>
-              api.listArchives(id).then(
-                ({ archives }) => setArchives(archives),
-                (error) => setStoryStatus(problemOf(error)),
-              )
-            }
-          >
-            存档
-          </button>
-          <a className="quiet" href={api.exportUrl(id)} download>
-            导出 txt
-          </a>
-          <button type="button" className="quiet" onClick={onTheme}>
-            {theme === "night" ? "日间" : "夜间"}
-          </button>
-        </footer>
-      </Glass>
+      <Shelf
+        {...{ chapters, questions, theme, onTheme, onLeave }}
+        bookName={id}
+        currentId={page === "text" ? current.id : null}
+        onTurn={turnTo}
+        onArrange={arrange}
+        onSplit={(chapterId) => arrange({ action: "split", chapterId, at: box.current!.selectionStart })}
+        onArchives={() =>
+          saver
+            .flush("auto")
+            .then(() => api.listArchives(id))
+            .then(({ archives }) => setArchives(archives), tell)
+        }
+        onExport={() => exportText(view.branch)}
+      />
 
       {open ? (
         <Glass className="panel guide" role="complementary" aria-label={tab}>
@@ -332,11 +428,6 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
             </button>
           </header>
           <div className="scroll" key={tab}>
-            {problem && (
-              <p role="alert" className="status" data-kind="problem">
-                {problem}
-              </p>
-            )}
             {tab === "引导" ? (
               <Guide
                 {...{ chapters, questions, scope, picker }}
@@ -357,8 +448,8 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
                 {...{ view, progress, picker }}
                 focusId={focus?.id ?? null}
                 status={storyStatus}
-                onRead={() =>
-                  withConsent("read", `还没整理的 ${unread.length} 章`, `大约调用 ${unread.length + 1} 次`, setStoryStatus, read)
+                onRead={(ids) =>
+                  withConsent("read", `要整理的 ${ids.length} 章`, `大约调用 ${ids.length + 1} 次`, setStoryStatus, (ai) => read(ids, ai))
                 }
                 onStop={() => {
                   stopped.current = true;
@@ -368,10 +459,10 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
                   const { length } = view.pending.chapterIds;
                   withConsent("think", `可能要跟着改的 ${length} 章`, `大约调用 ${length} 次`, setStoryStatus, revise);
                 }}
-                onChange={(change) => act(api.correctStory(id, change))}
-                onDismiss={(correctionId) => act(api.dismissChange(id, correctionId))}
-                onSettle={(edit, decision) => act(api.settleEdit(id, edit.id, decision))}
-                onAdoptAll={(correctionId) => act(api.adoptAll(id, correctionId))}
+                onChange={(change) => did(() => api.correctStory(id, change))}
+                onDismiss={(correctionId) => act(() => api.dismissChange(id, correctionId))}
+                onSettle={(edit, decision) => act(() => api.settleEdit(id, edit.id, decision))}
+                onAdoptAll={(correctionId) => act(() => api.adoptAll(id, correctionId))}
                 onQuote={jump}
                 onEdit={(edit) => {
                   const { chapterId, start, current } = edit;
@@ -388,11 +479,24 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
         </button>
       )}
 
+      {(unsaved || problem) && (
+        <div className="glass notice" role="alert">
+          <p>{unsaved ? `刚写的还没存上，会一直重试。${unsaved}` : problem}</p>
+          {!unsaved && (
+            <button type="button" className="quiet" onClick={() => onProblem("")}>
+              知道了
+            </button>
+          )}
+        </div>
+      )}
       <Glass className="tally" bezel={18} strength={60} frost={6}>
         <span>
           {chapters.length} 章，{total} 字
         </span>
-        <span>已存档 {timeOf(view.savedAt)}</span>
+        {onBranch && <span>本枝新增 {onBranch.written} 字</span>}
+        <span>
+          {unsaved ? "没存上" : `${archived > 0 ? "已存档" : "已保存"} ${timeOf(view.savedAt)}`}
+        </span>
         {progress && progress.total > 0 && (tab !== "故事资料" || !open) && (
           <span>
             正在读 {progress.done} / {progress.total} 章
@@ -413,20 +517,31 @@ export function Desk({ view, first, services, theme, problem, busy, onView, onFi
             onFirstDone();
             setTab("故事资料");
             setOpen(true);
-            read({ service: choice, agreedTo: destination });
+            read(view.story.unread, { service: choice, agreedTo: destination });
           }}
           onRefuse={onFirstDone}
         />
       )}
       {asking && <Consent {...asking} />}
+      {forking && (
+        <Fork
+          from={onBranch ? `「${onBranch.title}」` : "主稿"}
+          chapter={current.title}
+          onDone={(title) => {
+            setForking(false);
+            goTo(() => api.forkBranch(id, latest.current.branch, title, current.id));
+          }}
+          onClose={() => setForking(false)}
+        />
+      )}
       {archives && (
         <Archives
           archives={archives}
           folder={view.folder}
-          busy={busy.current}
+          busy={busy}
           onRestore={(archiveId) => {
             setArchives(null);
-            act(api.restoreArchive(id, archiveId));
+            act(() => api.restoreArchive(id, archiveId));
           }}
           onClose={() => setArchives(null)}
         />

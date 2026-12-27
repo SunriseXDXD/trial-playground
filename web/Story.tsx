@@ -16,7 +16,8 @@ type Props = {
   focusId: string | null;
   /** 选服务商的那一组控件，要用 AI 时才显示 */
   picker: ReactNode;
-  onRead: () => void;
+  /** 整理这几章 */
+  onRead: (chapterIds: string[]) => void;
   onStop: () => void;
   onRevise: () => void;
   onChange: (change: Change) => Promise<boolean>;
@@ -199,6 +200,7 @@ export function StoryPanel(props: Props) {
           {title}
         </button>
         {!read && <p className="hint">这一章还没整理。</p>}
+        {view.stale.includes(chapterId) && <p className="hint">这一章后来改过，下面还是以前的。</p>}
         <dl>
           {line("happened", happened, "发生了什么")}
           {line("changed", changed, "局面有什么变化")}
@@ -291,7 +293,7 @@ export function StoryPanel(props: Props) {
                 ? `有 ${story.unread.length} 章还没整理`
                 : "还没把各章里的同一个人归到一起"}
           </h3>
-          <button type="button" className={pending.changes.length > 0 ? "button" : "button primary"} onClick={props.onRead}>
+          <button type="button" className={pending.changes.length > 0 ? "button" : "button primary"} onClick={() => props.onRead(story.unread)}>
             {story.unread.length === view.chapters.length ? "整理故事资料" : "接着整理"}
           </button>
         </section>
@@ -299,6 +301,16 @@ export function StoryPanel(props: Props) {
       {needsAi && picker}
 
       {!waiting && list}
+      {!busy && !needsAi && view.stale.length > 0 && (
+        <details className="stale">
+          <summary>有 {view.stale.length} 章后来改过，资料还是以前的</summary>
+          <p className="hint">接着写不受影响。想让资料跟上，再整理一次这几章；你自己改过的资料不会变。</p>
+          {picker}
+          <button type="button" className="button" onClick={() => props.onRead(view.stale)}>
+            重新整理
+          </button>
+        </details>
+      )}
 
       <div role="tablist" className="tabs" aria-label="故事资料">
         {TABS.map((name) => (

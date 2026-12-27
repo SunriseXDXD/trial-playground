@@ -44,6 +44,35 @@
   --on-action: #edf6f1;
 }
 
+/* 在枝条上：换成一块钴蓝玻璃，一眼就知道不是主稿。蓝弹珠在蓝玻璃上看不清，换成绿的 */
+:root[data-place="branch"] {
+  --edge: #0b2348;
+  --edge-lit: #173f7a;
+  --edge-bright: #3d7cc9;
+  --ink: #eef4fc;
+  --ink-soft: #abc3e2;
+  --pane: rgb(190 215 255 / 0.08);
+  --pane-solid: #15366a;
+  --shade: rgb(0 12 34 / 0.5);
+  --marble-1: #5fdcb0;
+  --action: #eef4fc;
+  --on-action: #0b2348;
+}
+:root[data-place="branch"][data-theme="day"] {
+  --edge: #bdd0ec;
+  --edge-lit: #e3ecf9;
+  --edge-bright: #93b3e0;
+  --ink: #0d2850;
+  --ink-soft: #3d5a86;
+  --pane: rgb(255 255 255 / 0.36);
+  --pane-solid: #dfe9f7;
+  --press: rgb(16 52 110 / 0.1);
+  --shade: rgb(20 50 100 / 0.2);
+  --marble-1: #0f7a58;
+  --action: #0d2850;
+  --on-action: #eef4fc;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -493,7 +522,16 @@ textarea {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.shelf li button {
+.shelf li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  border-radius: 14px;
+}
+.shelf li[data-current] {
+  background: var(--press);
+  box-shadow: inset 0 0 0 1px rgb(var(--rim) / 0.25);
+}
+.turn {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -508,12 +546,29 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
-.shelf li button:hover {
+.turn > span:first-child {
+  overflow-wrap: anywhere;
+}
+.turn:hover {
   background: var(--press);
 }
-.shelf li button[aria-current] {
-  background: var(--press);
-  box-shadow: inset 0 0 0 1px rgb(var(--rim) / 0.25);
+.turn[aria-current]:hover {
+  background: none;
+}
+.more {
+  align-self: start;
+  margin: 3px;
+  min-height: 36px;
+  font-size: 18px;
+}
+.tools {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0 4px 8px;
+}
+.new {
+  margin-top: 6px;
 }
 .spots {
   display: flex;
@@ -537,8 +592,12 @@ textarea {
   inset: 0;
   overflow: auto;
   padding: 0 calc(var(--guide) + var(--gap) * 3) 0 calc(var(--shelf) + var(--gap) * 3);
+  scroll-padding: 110px 0; /* 上下各有一条玻璃浮在上面，光标不能躲到它们后面 */
+  mask-image: linear-gradient(transparent 52px, #000 100px calc(100% - 100px), transparent calc(100% - 52px));
   scrollbar-width: none;
-  outline: none;
+}
+.manuscript[data-hidden] {
+  visibility: hidden;
 }
 .manuscript article {
   position: relative;
@@ -548,16 +607,40 @@ textarea {
   padding: 12vh 0 40vh;
   font: 400 19px/2 var(--author);
 }
-.manuscript h1 {
-  margin-bottom: 1em;
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.4;
+.manuscript textarea {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  outline: none; /* 光标就是标志 */
+  caret-color: var(--ink);
 }
-.manuscript p {
-  margin-bottom: 0.5em;
+.manuscript textarea::placeholder {
+  font-family: var(--tool);
+  color: color-mix(in oklab, var(--ink-soft), transparent 40%);
+}
+.manuscript .title {
+  margin-bottom: 0.9em;
+  font: 700 32px/1.4 var(--author);
+  field-sizing: content;
+}
+/* 两层叠在一起：下面一层画标记，上面一层写字。字体和换行必须完全一样，标记才对得准 */
+.text {
+  display: grid;
+  min-height: 55vh;
+}
+.text > * {
+  grid-area: 1 / 1;
+  font: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.under {
+  align-self: start;
+  color: transparent;
 }
 .manuscript mark {
   color: inherit;
@@ -574,6 +657,141 @@ textarea {
   border-radius: 24px;
   background: color-mix(in oklab, var(--marble, var(--ink-soft)), transparent 84%);
   pointer-events: none;
+}
+
+/* 写在哪里 */
+.path {
+  position: absolute;
+  top: var(--gap);
+  left: calc((100vw + var(--shelf) - var(--guide)) / 2);
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  max-width: calc(100vw - var(--shelf) - var(--guide) - var(--gap) * 5);
+  padding: 5px 8px 5px 12px;
+  border-radius: 23px;
+  background: color-mix(in oklab, var(--pane-solid), transparent 25%);
+  white-space: nowrap;
+}
+.desk[data-guide="false"] .path {
+  max-width: calc(100vw - var(--shelf) - 260px);
+}
+.path ol {
+  display: flex;
+  min-width: 0;
+  margin-right: 14px;
+}
+.path li {
+  display: flex;
+  align-items: center;
+  min-width: 2.6em;
+}
+.path li:first-child {
+  flex: none;
+}
+.path li + li::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 5px 0 2px;
+  border: solid var(--ink-soft);
+  border-width: 1.5px 1.5px 0 0;
+  rotate: 45deg;
+}
+.path li button {
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-soft);
+  font-family: var(--author);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.path li:first-child button {
+  font-family: var(--tool);
+}
+.path li button:hover {
+  background: var(--press);
+}
+.path li button[aria-current] {
+  color: var(--ink);
+}
+.path > .quiet {
+  flex: none;
+}
+.path > .quiet[aria-pressed="true"] {
+  background: var(--press);
+  color: var(--ink);
+}
+
+/* 树 */
+.tree article {
+  font: 16px/1.6 var(--tool);
+}
+.tree ul {
+  margin-left: 26px;
+}
+.tree li {
+  position: relative;
+  padding-left: 30px;
+}
+/* 从上一级长出来的线 */
+.tree li::before,
+.tree li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-left: 2px solid #3d7cc9; /* 枝条的钴蓝 */
+}
+.tree li::before {
+  width: 26px;
+  height: 36px;
+  border-bottom: 2px solid #3d7cc9;
+  border-bottom-left-radius: 16px;
+}
+.tree li:not(:last-child)::after {
+  bottom: 0;
+}
+.limb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.limb .open {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 16px 10px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.limb .open:hover,
+.limb[data-current] .open {
+  background: var(--press);
+}
+.limb[data-current] .open {
+  box-shadow: inset 0 0 0 1px rgb(var(--rim) / 0.25);
+}
+.limb strong {
+  font: 600 22px/1.5 var(--author);
+  overflow-wrap: anywhere;
+}
+.limb .open span {
+  color: var(--ink-soft);
+  font-size: 15px;
+}
+.tree .hint {
+  max-width: 30em;
+  padding: 18px 16px;
 }
 
 .guide {
@@ -1025,6 +1243,24 @@ summary {
   white-space: nowrap;
 }
 
+.notice {
+  position: absolute;
+  bottom: calc(var(--gap) + 58px);
+  left: calc((100vw + var(--shelf) - var(--guide)) / 2);
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - var(--shelf) - var(--guide) - var(--gap) * 5));
+  padding: 12px 14px 12px 22px;
+  border-radius: 22px;
+  background: color-mix(in oklab, var(--pane-solid), transparent 8%);
+}
+.notice .quiet {
+  flex: none;
+}
+
 .dialog {
   position: fixed;
   max-width: min(480px, calc(100vw - 40px));
@@ -1113,9 +1349,6 @@ summary {
 
 /* 动作：弹珠滚动表示正在读，落下表示问题到了，透镜滑动表示换了一处出处 */
 @media (prefers-reduced-motion: no-preference) {
-  .manuscript {
-    scroll-behavior: smooth;
-  }
   .lens {
     transition: translate 0.55s cubic-bezier(0.3, 1.25, 0.5, 1);
   }
@@ -1198,11 +1431,36 @@ summary {
     order: -1;
   }
   .manuscript {
+    mask: none;
     padding: 0 8px;
     overflow: visible;
   }
   .manuscript article {
     padding: 16px 0;
+  }
+  .manuscript[data-hidden] {
+    display: none;
+  }
+  .path,
+  .notice {
+    position: relative;
+    inset: auto;
+    translate: none;
+    justify-self: center;
+  }
+  .path,
+  .desk[data-guide="false"] .path,
+  .notice {
+    max-width: 100%;
+  }
+  .path {
+    order: -1;
+    flex-wrap: wrap;
+  }
+  .notice {
+    position: sticky;
+    bottom: var(--gap);
+    z-index: 1;
   }
   .reopen {
     position: sticky;

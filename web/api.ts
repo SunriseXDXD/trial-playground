@@ -1,5 +1,5 @@
 import type { Purpose, ServiceInfo, ServiceOptions } from "../src/ai/services.ts";
-import type { BookSummary, BookView, EditAction, OpenMode } from "../src/book.ts";
+import type { Arrangement, BookSummary, BookView, EditAction, OpenMode, Writing } from "../src/book.ts";
 import type { CheckedQuestion } from "../src/questions.ts";
 import type { Archive } from "../src/store.ts";
 import type { Change } from "../src/story.ts";
@@ -12,7 +12,7 @@ export type Ai = { service: ServiceOptions; agreedTo: string };
 async function call<T>(path: string, body?: object): Promise<T> {
   const init = body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
   const response = await fetch(`/api${path}`, init).catch(() => {
-    throw new Error("工具没有在运行。请回到命令窗口重新启动，再刷新页面。稿子没有受影响。");
+    throw new Error("工具没有在运行。请回到命令窗口重新启动，这个页面不用关。");
   });
   const reply = await response.json();
   if (!response.ok) throw new Error(reply.message);
@@ -30,8 +30,17 @@ export const createBook = (name: string, chapters: Chapter[], mode?: OpenMode) =
   call<{ id: string; state: "new" | "same" | "different" | "updated" }>("/books", { name, chapters, mode });
 
 /** 对一本书做一件事，拿回它最新的样子 */
-const on = (id: string, action: string, body?: object) => call<BookView>(`/books/${encodeURIComponent(id)}${action}`, body);
+const pathOf = (id: string, action: string) => `/books/${encodeURIComponent(id)}${action}`;
+const on = (id: string, action: string, body?: object) => call<BookView>(pathOf(id, action), body);
 export const viewBook = (id: string) => on(id, "");
+export const saveBook = (id: string, writing: Writing) => on(id, "/save", writing);
+/** 关页面时存。页面没了，这一次也会发完；浏览器只允许发很小的一份 */
+export const fitsOnLeave = (body: string) => new Blob([body]).size < 60_000;
+export const saveOnLeave = (id: string, body: string) =>
+  void fetch(`/api${pathOf(id, "/save")}`, { method: "POST", headers: { "content-type": "application/json" }, body, keepalive: true }).catch(() => {});
+export const arrangeChapters = (id: string, branch: string, how: Arrangement) => on(id, "/arrange", { branch, ...how });
+export const forkBranch = (id: string, branch: string, title: string, chapterId: string) => on(id, "/branches", { branch, title, chapterId });
+export const openBranch = (id: string, branch: string) => on(id, "/branches/open", { branch });
 export const readChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/read", { chapterId, ...ai });
 export const mergeStory = (id: string, ai: Ai) => on(id, "/merge", ai);
 export const reviseChapter = (id: string, chapterId: string, ai: Ai) => on(id, "/revise", { chapterId, ...ai });
@@ -40,5 +49,5 @@ export const dismissChange = (id: string, correctionId: string) => on(id, "/dism
 export const settleEdit = (id: string, editId: string, decision: EditAction) => on(id, "/edits", { editId, ...decision });
 export const adoptAll = (id: string, correctionId: string) => on(id, "/edits/all", { correctionId });
 export const restoreArchive = (id: string, archiveId: string) => on(id, "/restore", { archiveId });
-export const listArchives = (id: string) => call<{ archives: Archive[] }>(`/books/${encodeURIComponent(id)}/archives`);
-export const exportUrl = (id: string) => `/api/books/${encodeURIComponent(id)}/export`;
+export const listArchives = (id: string) => call<{ archives: Archive[] }>(pathOf(id, "/archives"));
+export const exportUrl = (id: string, branch: string) => `/api${pathOf(id, `/export?branch=${encodeURIComponent(branch)}`)}`;

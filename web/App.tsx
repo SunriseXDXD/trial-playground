@@ -25,7 +25,8 @@ export function App() {
   const [preview, setPreview] = useState<Incoming | null>(null);
   const [conflict, setConflict] = useState<(Incoming & { id: string }) | null>(null);
   const [problem, setProblem] = useState("");
-  const busy = useRef(false);
+  /** 离开打开着的书之前，先把刚写的存完 */
+  const finish = useRef(async () => {});
 
   const attempt = async (work: () => Promise<void>) => {
     try {
@@ -35,11 +36,13 @@ export function App() {
       setProblem(messageOf(error));
     }
   };
-  const showShelf = () => {
-    setView(null);
-    setBookId(null);
-    return attempt(async () => setShelf(await api.listBooks()));
-  };
+  const showShelf = () =>
+    attempt(async () => {
+      await finish.current();
+      setShelf(await api.listBooks());
+      setView(null);
+      setBookId(null);
+    });
   /** 打开书架上的一本。isNew：刚导入的，要问要不要整理故事资料；只问这一次 */
   const enter = async (id: string, isNew = false) => {
     const opened = await api.viewBook(id);
@@ -57,6 +60,7 @@ export function App() {
     // 刷新页面：回到刚才那本，不重复问要不要整理
     else
       api.viewBook(bookId).then(setView, async (error) => {
+        setBookId(null);
         await showShelf();
         setProblem(messageOf(error));
       });
@@ -64,6 +68,7 @@ export function App() {
 
   /** 导入分两步：先看是不是新的一本，是的话给作者看过分章再写入 */
   const consider = async (incoming: Incoming) => {
+    await finish.current();
     const { id, state } = await api.createBook(incoming.name, incoming.chapters, "look");
     if (state === "new") setPreview(incoming);
     else if (state === "different") setConflict({ ...incoming, id });
@@ -91,7 +96,7 @@ export function App() {
     const drop = (event: DragEvent) => {
       event.preventDefault();
       const file = event.dataTransfer?.files[0];
-      if (file && !busy.current) open(file);
+      if (file) open(file);
     };
     window.addEventListener("dragover", over);
     window.addEventListener("drop", drop);
@@ -106,9 +111,10 @@ export function App() {
       {view ? (
         <Desk
           key={view.id}
-          {...{ view, first, services, theme, problem, busy }}
+          {...{ view, first, services, theme, problem, finish }}
           // 几件事同时进行时，只留最新的那份；已经换了一本书就不理会
           onView={(next) => setView((old) => (old?.id === next.id && old.version < next.version ? next : old))}
+          onProblem={setProblem}
           onFirstDone={() => setFirst(false)}
           onTheme={() => setTheme(theme === "night" ? "day" : "night")}
           onLeave={showShelf}
